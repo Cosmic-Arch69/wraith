@@ -10,6 +10,7 @@ export const IPC = {
   STATUS: 'wraith:status',
   PIPELINE_EVENT: 'wraith:pipeline-event',
   SELECT_CONFIG: 'wraith:select-config',
+  OPEN_RUN: 'wraith:open-run',
 } as const;
 
 // ---- Launch Configuration ----
@@ -63,6 +64,8 @@ export interface WraithAPI {
   onPipelineEvent: (cb: (event: PipelineEvent) => void) => () => void;
   /** Open native file dialog to select a YAML config file */
   selectConfigFile: () => Promise<string | null>;
+  /** Open a previous run's log directory for replay viewing */
+  openRun: () => Promise<{ path: string; port: number } | null>;
   /** Current platform (darwin, linux, win32) */
   platform: string;
 }

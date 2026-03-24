@@ -207,8 +207,12 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
         : []
 
     for (const node of nodeList) {
-      // Clean label: just hostname (no long FQDN or IP duplication)
-      const shortLabel = (node.label || '').split(' / ')[0].split('.')[0] || node.ip || node.id
+      // Clean label: hostname for FQDNs, keep full IP for addresses
+      const rawLabel = (node.label || node.ip || node.id || '').split(' / ')[0]
+      // Don't split IPs by dot -- only split FQDNs (labels that contain letters)
+      const shortLabel = /^\d+\.\d+\.\d+\.\d+$/.test(rawLabel)
+        ? rawLabel  // Keep full IP
+        : rawLabel.split('.')[0] || rawLabel  // Take hostname from FQDN
       const os = (node as { os?: string }).os || ''
 
       elements.push({
@@ -228,7 +232,13 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
       })
     }
 
-    const edgeList = Array.isArray(g.edges) ? g.edges : []
+    const nodeIds = new Set(nodeList.map((n) => n.id))
+    const edgeList = (Array.isArray(g.edges) ? g.edges : [])
+      .filter((e) => {
+        const src = e.source || (e as unknown as { from: string }).from || ''
+        const tgt = e.target || (e as unknown as { to: string }).to || ''
+        return nodeIds.has(src) && nodeIds.has(tgt)
+      })
     for (const edge of edgeList) {
       // Handle both source/target and from/to formats
       const src = edge.source || (edge as unknown as { from: string }).from || ''
@@ -254,16 +264,18 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
 
     const elements = buildElements(graph)
 
+    // Pick layout based on edge density -- dagre needs edges for hierarchy
+    const edgeCount = elements.filter(e => e.data.source).length
+    const nodeCount = elements.filter(e => !e.data.source).length
+    const layoutConfig = edgeCount >= nodeCount - 1
+      ? { name: 'dagre', rankDir: 'LR', spacingFactor: 1.8, nodeSep: 80, rankSep: 200 }
+      : { name: 'cose-bilkent', nodeRepulsion: 8000, idealEdgeLength: 200, gravity: 0.25, gravityRange: 3.8, numIter: 2500 }
+
     if (cyRef.current) {
-      // Update existing instance
       cyRef.current.elements().remove()
       cyRef.current.add(elements)
       cyRef.current.layout({
-        name: 'dagre',
-        rankDir: 'LR',
-        spacingFactor: 1.8,
-        nodeSep: 80,
-        rankSep: 200,
+        ...layoutConfig,
         animate: true,
         animationDuration: 500,
       } as unknown as cytoscape.LayoutOptions).run()
@@ -276,11 +288,7 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
       elements,
       style: CY_STYLE,
       layout: {
-        name: 'dagre',
-        rankDir: 'LR',
-        spacingFactor: 1.8,
-        nodeSep: 80,
-        rankSep: 200,
+        ...layoutConfig,
         animate: false,
       } as unknown as cytoscape.LayoutOptions,
       wheelSensitivity: 0.2,

@@ -29,7 +29,8 @@ export type EdgeType =
   | "credential"
   | "trust";
 
-export type AttackStatus = "success" | "failure" | "partial" | "error";
+// v3.9.0: includes both frontend names and pipeline names for compatibility
+export type AttackStatus = "success" | "failure" | "failed" | "partial" | "blocked" | "error";
 
 export type EngagementPhase =
   | "idle"

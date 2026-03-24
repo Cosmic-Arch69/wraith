@@ -5,6 +5,7 @@ import icon from '../../resources/icon.png?asset'
 import { PipelineManager } from './pipeline-manager'
 import { IPC, type LaunchConfig } from '../shared/ipc-types'
 import { buildAppMenu } from './menu'
+import { startReplayServer, stopReplayServer } from './replay-server'
 
 const pipelineManager = new PipelineManager()
 
@@ -72,6 +73,24 @@ function registerIpcHandlers(): void {
     })
     return result.canceled ? null : result.filePaths[0]
   })
+
+  // Open a previous run's log directory for replay
+  ipcMain.handle(IPC.OPEN_RUN, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      title: 'Open Wraith Run Data',
+      message: 'Select the attack-logs directory from a previous run',
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+
+    const dirPath = result.filePaths[0]
+    try {
+      const port = await startReplayServer(dirPath)
+      return { path: dirPath, port }
+    } catch (err) {
+      return null
+    }
+  })
 }
 
 // ---- App Lifecycle ----
@@ -98,8 +117,9 @@ app.on('window-all-closed', () => {
   }
 })
 
-// Clean shutdown: stop pipeline before quitting
+// Clean shutdown: stop pipeline + replay server before quitting
 app.on('before-quit', async (event) => {
+  stopReplayServer()
   const status = pipelineManager.getStatus()
   if (status.state === 'running' || status.state === 'starting') {
     event.preventDefault()

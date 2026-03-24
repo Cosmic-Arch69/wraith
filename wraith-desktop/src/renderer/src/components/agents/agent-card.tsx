@@ -91,6 +91,26 @@ const templateConfig: Record<
     className:
       "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20",
   },
+  "auth-attack": {
+    label: "auth",
+    className: "bg-amber-500/10 text-amber-400 border border-amber-500/20",
+  },
+  cmdi: {
+    label: "cmdi",
+    className: "bg-rose-500/10 text-rose-400 border border-rose-500/20",
+  },
+  kerberoast: {
+    label: "kerb",
+    className: "bg-violet-500/10 text-violet-400 border border-violet-500/20",
+  },
+  pivot: {
+    label: "pivot",
+    className: "bg-teal-500/10 text-teal-400 border border-teal-500/20",
+  },
+  nuclei: {
+    label: "nuclei",
+    className: "bg-sky-500/10 text-sky-400 border border-sky-500/20",
+  },
   other: {
     label: "other",
     className: "bg-zinc-700/30 text-zinc-400 border border-zinc-600/30",
@@ -259,6 +279,7 @@ export function AgentCard({ agent }: AgentCardProps) {
     <div
       className={cn(
         "rounded-lg border bg-card transition-colors",
+        expanded && "col-span-full",
         agent.status === "success"
           ? "border-emerald-500/15"
           : agent.status === "failed"

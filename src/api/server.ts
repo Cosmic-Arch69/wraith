@@ -9,6 +9,12 @@ import { join } from 'node:path';
 import { eventBus } from './event-emitter.js';
 import type { SSEEvent } from './types.js';
 import type http from 'node:http';
+import {
+  normalizeGraphData,
+  normalizeAttackResult,
+  normalizeRound,
+  normalizeSseEvent,
+} from './normalizers.js';
 
 export interface PipelineState {
   version: string;
@@ -70,7 +76,11 @@ export function startApiServer(
 
     const handler = (event: SSEEvent) => {
       try {
-        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        // v3.9.0: Normalize events before sending to frontend
+        const normalized = normalizeSseEvent(event);
+        if (normalized) {
+          res.write(`data: ${JSON.stringify(normalized)}\n\n`);
+        }
       } catch {
         // Client disconnected
       }
@@ -102,43 +112,29 @@ export function startApiServer(
   app.get('/api/engagement', engagementHandler);
   app.get('/api/status', engagementHandler);
 
-  // Attack graph -- transform pipeline format (nodes-as-object) to frontend format (nodes-as-array)
+  // Attack graph -- v3.9.0: uses shared normalizer
   app.get('/api/graph', (_req, res) => {
-    const raw = readJsonFile('attack-graph.json') as Record<string, unknown> | null;
+    const raw = readJsonFile('attack-graph.json');
     if (!raw) return res.status(404).json({ error: 'No graph data yet' });
-
-    // Pipeline stores nodes as { [ip]: {...} }, frontend expects GraphNode[]
-    let nodes: unknown[] = [];
-    if (Array.isArray(raw.nodes)) {
-      nodes = raw.nodes;
-    } else if (raw.nodes && typeof raw.nodes === 'object') {
-      nodes = Object.entries(raw.nodes as Record<string, Record<string, unknown>>).map(([ip, n]) => ({
-        id: ip,
-        label: (n.host as string) || ip,
-        type: 'host' as const,
-        ip,
-        accessLevel: (n.access_level as string) || 'none',
-        services: Array.isArray(n.services) ? n.services : [],
-        tags: [],
-      }));
-    }
-
-    // Normalize edges: pipeline uses from/to, frontend expects source/target
-    const rawEdges = Array.isArray(raw.edges) ? raw.edges : [];
-    const edges = rawEdges.map((e: Record<string, unknown>, i: number) => ({
-      id: (e.id as string) || `e-${i}`,
-      source: (e.source as string) || (e.from as string) || '',
-      target: (e.target as string) || (e.to as string) || '',
-      label: (e.label as string) || (e.via as string) || '',
-      type: (e.type as string) || 'network',
-    }));
-
-    res.json({ nodes, edges, updatedAt: new Date().toISOString() });
+    const graph = normalizeGraphData(raw);
+    if (!graph) return res.status(500).json({ error: 'Failed to normalize graph' });
+    res.json(graph);
   });
 
-  // Attack events
+  // Attack events -- v3.9.0: uses shared normalizer
   app.get('/api/attacks', (_req, res) => {
-    res.json(readJsonlFile('attacks.jsonl'));
+    const raw = readJsonlFile('attacks.jsonl');
+    const normalized = raw.map((a, i) => normalizeAttackResult(a, i)).filter(Boolean);
+    res.json(normalized);
+  });
+
+  // Round history -- v3.9.0: uses shared normalizer
+  app.get('/api/rounds', (_req, res) => {
+    const rounds = readJsonFile('round_history.json');
+    if (!rounds) return res.json([]);
+    const arr = Array.isArray(rounds) ? rounds : [];
+    const normalized = arr.map((r: unknown) => normalizeRound(r)).filter(Boolean);
+    res.json(normalized);
   });
 
   // Attack stats (computed)
@@ -193,17 +189,27 @@ export function startApiServer(
     res.json(stats);
   });
 
-  // Round history
-  app.get('/api/rounds', (_req, res) => {
-    const rounds = readJsonFile('round_history.json');
-    if (!rounds) return res.status(404).json({ error: 'No round data yet' });
-    res.json(rounds);
-  });
+  // (duplicate /api/rounds removed -- normalized version above)
 
-  // Credentials
+  // Credentials -- normalize from multiple pipeline formats
   app.get('/api/credentials', (_req, res) => {
-    const creds = readJsonFile('credentials.json');
-    res.json(creds ?? []);
+    const creds: unknown[] = [];
+    // Try credentials.json (structured array)
+    const credsFile = readJsonFile('credentials.json');
+    if (Array.isArray(credsFile)) {
+      creds.push(...credsFile);
+    }
+    // Try cracked_creds.json (kerberoast result object with 'cracked' array)
+    const crackedFile = readJsonFile('cracked_creds.json') as Record<string, unknown> | null;
+    if (crackedFile) {
+      const crackedArr = Array.isArray(crackedFile)
+        ? crackedFile
+        : Array.isArray(crackedFile.cracked)
+          ? crackedFile.cracked as unknown[]
+          : [];
+      creds.push(...crackedArr);
+    }
+    res.json(creds);
   });
 
   // Ontology

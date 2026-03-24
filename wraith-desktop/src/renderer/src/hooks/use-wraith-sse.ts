@@ -2,16 +2,8 @@ import { useEffect, useRef, useCallback } from 'react'
 import { getSseUrl } from '@/lib/api'
 import { useEngagementStore } from '@/stores/engagement-store'
 import { usePipelineStore } from '@/stores/pipeline-store'
-import type {
-  SseEvent,
-  GraphData,
-  AttackResult,
-  Round,
-  Credential,
-  EngagementStatus,
-  AgentOutput,
-  MitreHeatmap,
-} from '@/lib/types'
+import { parseSseEvent } from '@/schemas'
+import type { ParsedSseResult } from '@/schemas'
 
 const RECONNECT_BASE_MS = 2000
 const RECONNECT_MAX_MS = 30000
@@ -36,44 +28,19 @@ export function useWraithSse(): void {
 
   const handleEvent = useCallback(
     (event: MessageEvent) => {
-      let parsed: SseEvent
+      let raw: unknown
       try {
-        parsed = JSON.parse(event.data as string) as SseEvent
+        raw = JSON.parse(event.data as string)
       } catch {
         return
       }
 
+      // v3.9.0: Validate through Zod schemas instead of blind "as Type" casts
+      const parsed = parseSseEvent(raw)
+      if (!parsed) return
+
       const s = engagementStore.getState()
-      switch (parsed.type) {
-        case 'status':
-          s.setEngagementStatus(parsed.data as EngagementStatus)
-          break
-        case 'graph_update':
-          s.setGraph(parsed.data as GraphData)
-          break
-        case 'attack_result':
-          s.appendAttack(parsed.data as AttackResult)
-          break
-        case 'round_complete':
-          s.appendRound(parsed.data as Round)
-          break
-        case 'credential_found':
-          s.appendCredential(parsed.data as Credential)
-          break
-        case 'agent_output':
-          s.setAgentOutput(parsed.data as AgentOutput)
-          break
-        case 'mitre_update':
-          s.setMitreHeatmap(parsed.data as MitreHeatmap)
-          break
-        case 'heartbeat':
-          break
-        case 'error':
-          console.error('[Wraith SSE] Server error event:', parsed.data)
-          break
-        default:
-          break
-      }
+      dispatchToStore(parsed, s)
     },
     [engagementStore]
   )
@@ -149,4 +116,36 @@ export function useWraithSse(): void {
       engagementStore.getState().setSseConnected(false)
     }
   }, [shouldConnect, connect, engagementStore])
+}
+
+// v3.9.0: Type-safe dispatch -- all data is validated by Zod before reaching here
+function dispatchToStore(
+  event: ParsedSseResult,
+  s: ReturnType<typeof useEngagementStore.getState>
+): void {
+  switch (event.type) {
+    case 'status':
+      s.setEngagementStatus(event.data as any)
+      break
+    case 'graph_update':
+      s.setGraph(event.data as any)
+      break
+    case 'attack_result':
+      s.appendAttack(event.data as any)
+      break
+    case 'round_complete':
+      s.appendRound(event.data as any)
+      break
+    case 'credential_found':
+      s.appendCredential(event.data as any)
+      break
+    case 'agent_output':
+      s.setAgentOutput(event.data as any)
+      break
+    case 'mitre_update':
+      s.setMitreHeatmap(event.data as any)
+      break
+    case 'heartbeat':
+      break
+  }
 }

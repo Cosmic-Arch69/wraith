@@ -63,14 +63,28 @@ function toAgentMeta(
 ): AgentMeta {
   const agentId =
     String(r.agentId ?? r.agent_id ?? r.id ?? "unknown-agent");
-  const roundId =
+  let roundId =
     typeof r.roundId === "number"
       ? r.roundId
       : typeof r.round_id === "number"
         ? r.round_id
         : fallbackRoundId;
+  // Parse round from agent ID: "auth-attack-r1-10.0.0.183" -> round 1
+  if (roundId === fallbackRoundId && fallbackRoundId === 0) {
+    const roundMatch = agentId.match(/-r(\d+)/);
+    if (roundMatch) roundId = parseInt(roundMatch[1], 10);
+  }
 
-  const rawStatus = String(r.status ?? "").toLowerCase();
+  // Derive status: check explicit status field, then boolean success field
+  // Note: API "success: true" means agent completed without crash, not that it found vulns
+  let rawStatus = String(r.status ?? "").toLowerCase();
+  if (!rawStatus && "success" in r) {
+    rawStatus = r.success === true ? "success" : "failed";
+  }
+  // If agent "succeeded" but has no findings, mark as no_findings
+  if (rawStatus === "success" && typeof r.findings_count === "number" && r.findings_count === 0) {
+    rawStatus = "no_findings";
+  }
   const status: AgentStatus = (
     ["success", "failed", "timeout", "refused", "no_findings", "running"] as AgentStatus[]
   ).includes(rawStatus as AgentStatus)
@@ -110,7 +124,11 @@ function toAgentMeta(
       ? r.durationMs
       : typeof r.duration_ms === "number"
         ? r.duration_ms
-        : 0,
+        : typeof r.duration === "string"
+          ? parseInt(r.duration as string, 10) || 0
+          : typeof r.duration === "number"
+            ? r.duration
+            : 0,
     credentialsFound:
       typeof r.credentialsFound === "number"
         ? r.credentialsFound
@@ -366,9 +384,11 @@ export default function AgentsPage() {
     try {
       // Try /api/rounds first (has agent_results arrays), fall back to /api/agents
       const rounds = await safeFetch<unknown>(`${BASE_URL}/api/rounds`);
-      if (rounds !== null) {
-        setAgents(normaliseAgents(rounds));
+      const roundAgents = rounds !== null ? normaliseAgents(rounds) : [];
+      if (roundAgents.length > 0) {
+        setAgents(roundAgents);
       } else {
+        // Rounds empty or no agent_results -- try flat agents list
         const agentList = await safeFetch<unknown>(`${BASE_URL}/api/agents`);
         setAgents(agentList !== null ? normaliseAgents(agentList) : []);
       }

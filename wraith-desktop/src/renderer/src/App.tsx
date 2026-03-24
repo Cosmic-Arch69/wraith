@@ -61,10 +61,49 @@ function SseBridge(): null {
   return null
 }
 
+
+// Auto-detect externally-started engine (nohup/tmux) by pinging /api/health
+function EngineAutoDetect(): null {
+  useEffect(() => {
+    const store = usePipelineStore.getState()
+    // Only auto-detect if not already running (IPC didn't start it)
+    if (store.runState !== 'idle') return
+
+    let cancelled = false
+    const check = async () => {
+      try {
+        const res = await fetch('http://localhost:3001/api/health', { cache: 'no-store' })
+        if (res.ok && !cancelled) {
+          const data = await res.json()
+          if (data.status === 'ok') {
+            store.setRunState('running')
+            store.setStartedAt(new Date(Date.now() - (data.uptime || 0) * 1000).toISOString())
+          }
+        }
+      } catch { /* API not available */ }
+    }
+
+    check()
+    // Retry every 3s until detected or component unmounts
+    const interval = setInterval(() => {
+      if (usePipelineStore.getState().runState !== 'idle') {
+        clearInterval(interval)
+        return
+      }
+      check()
+    }, 3000)
+
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [])
+
+  return null
+}
+
 function App(): React.JSX.Element {
   return (
     <HashRouter>
       <PipelineEventBridge />
+      <EngineAutoDetect />
       <SseBridge />
       <div className="h-screen flex bg-background text-foreground overflow-hidden">
         <Sidebar />

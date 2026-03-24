@@ -111,8 +111,30 @@ export interface RoundResult {
   planSummary?: string;
 }
 
+// v3.9.0: Server normalizes rounds; Zod schema validates here as safety net
 export async function getRoundResults(): Promise<RoundResult[]> {
-  return apiFetchExtended<RoundResult[]>("/api/rounds");
+  const raw = await apiFetchExtended<unknown[]>("/api/rounds");
+  if (!Array.isArray(raw)) return [];
+  return raw.map((r) => {
+    const obj = r as Record<string, unknown>;
+    return {
+      id: (obj.id as number) ?? 0,
+      startedAt: (obj.startedAt as string) || "",
+      completedAt: (obj.completedAt as string) || undefined,
+      agents: (Array.isArray(obj.agents) ? obj.agents : []).map(
+        (a: Record<string, unknown>) => ({
+          agentId: (a.agentId as string) || "unknown",
+          status: (a.status as "success" | "failed" | "timeout") || "failed",
+          summary: (a.summary as string) || "",
+          tool: (a.tool as string) || undefined,
+          target: (a.target as string) || undefined,
+        })
+      ),
+      graph_delta: (obj.graph_delta as RoundResult["graph_delta"]) || undefined,
+      phases_reached: (obj.phases_reached as KillChainPhase[]) || undefined,
+      planSummary: (obj.planSummary as string) || undefined,
+    };
+  });
 }
 
 // -----------------------------------------------------------------------

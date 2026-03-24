@@ -1,5 +1,6 @@
-import { Menu, type BrowserWindow } from 'electron'
+import { Menu, ipcMain, type BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
+import { IPC } from '../shared/ipc-types'
 
 export function buildAppMenu(mainWindow: BrowserWindow): void {
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -12,6 +13,18 @@ export function buildAppMenu(mainWindow: BrowserWindow): void {
           click: () => {
             mainWindow.webContents.executeJavaScript(
               "window.location.hash = '#/launch'"
+            )
+          },
+        },
+        {
+          label: 'Open Run...',
+          accelerator: 'CmdOrCtrl+O',
+          click: async () => {
+            // Trigger the open-run IPC handler from menu
+            const result = await ipcMain.emit(IPC.OPEN_RUN) ? null : null
+            // Alternative: just invoke via webContents
+            mainWindow.webContents.executeJavaScript(
+              "window.wraithAPI?.openRun().then(r => r && window.location.reload())"
             )
           },
         },

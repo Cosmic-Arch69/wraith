@@ -83,7 +83,7 @@
   --chart-3: #22c55e;
   --chart-4: #f59e0b;
   --chart-5: #8b5cf6;
-  --radius: 0.5rem;
+  --radius: 0.25rem;  /* Palantir-style: sharp, not bubbly */
   --sidebar: #0a0d16;
   --sidebar-foreground: #c8cdd8;
   --sidebar-primary: #e85d3a;
@@ -128,20 +128,32 @@
   --sidebar-ring: #e85d3a;
 }
 
+/* Impeccable: load JetBrains Mono for data-dense operator UI */
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
-    font-size: 14px;
-    line-height: 1.6;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    font-feature-settings: 'liga' 1, 'calt' 1;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.01em;
   }
   html {
     @apply font-mono;
   }
+  /* Palantir: dense tables with tight vertical rhythm */
+  table { font-size: 12px; }
+  th { font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; font-size: 10px; }
+  /* Impeccable: stat numbers should be large and commanding */
+  .stat-value { font-size: 2rem; font-weight: 700; line-height: 1; letter-spacing: -0.03em; }
+  .stat-label { font-size: 10px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
 }
 
 /* Wraith-specific utilities */

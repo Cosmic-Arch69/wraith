@@ -18,6 +18,7 @@ const wraithAPI: WraithAPI = {
     }
   },
   selectConfigFile: () => ipcRenderer.invoke(IPC.SELECT_CONFIG),
+  openRun: () => ipcRenderer.invoke(IPC.OPEN_RUN),
   platform: process.platform,
 }
 

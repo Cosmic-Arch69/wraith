@@ -86,7 +86,7 @@ export function startApiServer(
   // ---- REST Endpoints ----
 
   // Pipeline status
-  app.get('/api/engagement', (_req, res) => {
+  const engagementHandler = (_req: express.Request, res: express.Response) => {
     res.json({
       version: state.version,
       state: state.phase,
@@ -98,13 +98,42 @@ export function startApiServer(
       elapsedMs: Date.now() - new Date(state.startedAt).getTime(),
       config: state.config,
     });
-  });
+  };
+  app.get('/api/engagement', engagementHandler);
+  app.get('/api/status', engagementHandler);
 
-  // Attack graph
+  // Attack graph -- transform pipeline format (nodes-as-object) to frontend format (nodes-as-array)
   app.get('/api/graph', (_req, res) => {
-    const graph = readJsonFile('attack-graph.json');
-    if (!graph) return res.status(404).json({ error: 'No graph data yet' });
-    res.json(graph);
+    const raw = readJsonFile('attack-graph.json') as Record<string, unknown> | null;
+    if (!raw) return res.status(404).json({ error: 'No graph data yet' });
+
+    // Pipeline stores nodes as { [ip]: {...} }, frontend expects GraphNode[]
+    let nodes: unknown[] = [];
+    if (Array.isArray(raw.nodes)) {
+      nodes = raw.nodes;
+    } else if (raw.nodes && typeof raw.nodes === 'object') {
+      nodes = Object.entries(raw.nodes as Record<string, Record<string, unknown>>).map(([ip, n]) => ({
+        id: ip,
+        label: (n.host as string) || ip,
+        type: 'host' as const,
+        ip,
+        accessLevel: (n.access_level as string) || 'none',
+        services: Array.isArray(n.services) ? n.services : [],
+        tags: [],
+      }));
+    }
+
+    // Normalize edges: pipeline uses from/to, frontend expects source/target
+    const rawEdges = Array.isArray(raw.edges) ? raw.edges : [];
+    const edges = rawEdges.map((e: Record<string, unknown>, i: number) => ({
+      id: (e.id as string) || `e-${i}`,
+      source: (e.source as string) || (e.from as string) || '',
+      target: (e.target as string) || (e.to as string) || '',
+      label: (e.label as string) || (e.via as string) || '',
+      type: (e.type as string) || 'network',
+    }));
+
+    res.json({ nodes, edges, updatedAt: new Date().toISOString() });
   });
 
   // Attack events

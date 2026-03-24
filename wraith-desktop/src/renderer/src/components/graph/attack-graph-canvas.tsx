@@ -195,7 +195,18 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
   const buildElements = useCallback((g: GraphData): cytoscape.ElementDefinition[] => {
     const elements: cytoscape.ElementDefinition[] = []
 
-    for (const node of g.nodes) {
+    // Handle both array (frontend format) and object (raw pipeline format)
+    const nodeList = Array.isArray(g.nodes) ? g.nodes
+      : (g.nodes && typeof g.nodes === 'object')
+        ? Object.entries(g.nodes as Record<string, Record<string, unknown>>).map(([ip, n]) => ({
+            id: ip, label: (n.host as string) || ip, ip, type: 'host' as const,
+            accessLevel: (n.access_level as string) || 'none',
+            services: Array.isArray(n.services) ? n.services as string[] : [],
+            tags: [] as string[],
+          }))
+        : []
+
+    for (const node of nodeList) {
       // Clean label: just hostname (no long FQDN or IP duplication)
       const shortLabel = (node.label || '').split(' / ')[0].split('.')[0] || node.ip || node.id
       const os = (node as { os?: string }).os || ''
@@ -217,12 +228,16 @@ export function AttackGraphCanvas({ graph, compact = false }: Props): React.JSX.
       })
     }
 
-    for (const edge of g.edges) {
+    const edgeList = Array.isArray(g.edges) ? g.edges : []
+    for (const edge of edgeList) {
+      // Handle both source/target and from/to formats
+      const src = edge.source || (edge as unknown as { from: string }).from || ''
+      const tgt = edge.target || (edge as unknown as { to: string }).to || ''
       elements.push({
         data: {
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
+          id: edge.id || `e-${elements.length}`,
+          source: src,
+          target: tgt,
           label: edge.label || '',
           color: getEdgeColor(edge.type),
           edgeType: edge.type,

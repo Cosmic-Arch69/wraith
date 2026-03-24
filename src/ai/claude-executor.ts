@@ -9,23 +9,126 @@ import { resolveModel } from './models.js';
 import { withBackoff } from '../utils/backoff.js';
 import type { ModelTier } from '../types/index.js';
 
-// v3.4.0: Read OAuth token from Claude credentials file if env var not set
-// Set at module load time so ALL child processes inherit it
-function getOAuthToken(): string | null {
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  const credsPath = join(process.env.HOME ?? '', '.claude', '.credentials.json');
-  if (!existsSync(credsPath)) return null;
+// v3.8.0: Read OAuth token with auto-refresh when expired
+// Checks expiry, uses refreshToken to get a new accessToken if needed
+import { writeFileSync } from 'node:fs';
+
+const CREDS_PATH = join(process.env.HOME ?? '', '.claude', '.credentials.json');
+
+interface ClaudeCredentials {
+  claudeAiOauth?: {
+    accessToken?: string;
+    refreshToken?: string;
+    expiresAt?: string;
+  };
+}
+
+function readCredentials(): ClaudeCredentials | null {
+  if (!existsSync(CREDS_PATH)) return null;
   try {
-    const creds = JSON.parse(readFileSync(credsPath, 'utf-8'));
-    return creds?.claudeAiOauth?.accessToken ?? null;
+    return JSON.parse(readFileSync(CREDS_PATH, 'utf-8'));
   } catch { return null; }
 }
 
+function isTokenExpired(creds: ClaudeCredentials): boolean {
+  const expiresAt = creds?.claudeAiOauth?.expiresAt;
+  if (!expiresAt) return true;
+  // Refresh 5 minutes before actual expiry
+  return new Date(expiresAt).getTime() - 300000 < Date.now();
+}
+
+async function refreshOAuthToken(creds: ClaudeCredentials): Promise<string | null> {
+  const refreshToken = creds?.claudeAiOauth?.refreshToken;
+  if (!refreshToken) {
+    console.warn('[auth] No refresh token available -- manual re-auth needed');
+    return null;
+  }
+
+  try {
+    console.log('[auth] Token expired, refreshing...');
+    const res = await fetch('https://claude.ai/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (!res.ok) {
+      // Try alternative refresh endpoint
+      const res2 = await fetch('https://claude.ai/api/auth/session/refresh', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Cookie': `sessionKey=${refreshToken}`,
+        },
+      });
+      if (!res2.ok) {
+        console.warn(`[auth] Refresh failed (${res.status}/${res2.status}) -- manual re-auth needed`);
+        return null;
+      }
+      const data2 = await res2.json();
+      if (data2?.accessToken) {
+        // Update credentials file
+        creds.claudeAiOauth!.accessToken = data2.accessToken;
+        if (data2.expiresAt) creds.claudeAiOauth!.expiresAt = data2.expiresAt;
+        writeFileSync(CREDS_PATH, JSON.stringify(creds, null, 2));
+        console.log('[auth] Token refreshed successfully (session endpoint)');
+        return data2.accessToken;
+      }
+    }
+
+    const data = await res.json();
+    if (data?.access_token || data?.accessToken) {
+      const newToken = data.access_token || data.accessToken;
+      // Update credentials file
+      creds.claudeAiOauth!.accessToken = newToken;
+      if (data.expires_at || data.expiresAt) {
+        creds.claudeAiOauth!.expiresAt = data.expires_at || data.expiresAt;
+      }
+      if (data.refresh_token || data.refreshToken) {
+        creds.claudeAiOauth!.refreshToken = data.refresh_token || data.refreshToken;
+      }
+      writeFileSync(CREDS_PATH, JSON.stringify(creds, null, 2));
+      console.log('[auth] Token refreshed successfully');
+      return newToken;
+    }
+
+    console.warn('[auth] Refresh response missing token -- manual re-auth needed');
+    return null;
+  } catch (err) {
+    console.warn(`[auth] Refresh error: ${err} -- manual re-auth needed`);
+    return null;
+  }
+}
+
+async function getOAuthToken(): Promise<string | null> {
+  // 1. Check env var first
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+    return process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  }
+
+  // 2. Read from credentials file
+  const creds = readCredentials();
+  if (!creds?.claudeAiOauth?.accessToken) return null;
+
+  // 3. Check if expired and try refresh
+  if (isTokenExpired(creds)) {
+    const refreshed = await refreshOAuthToken(creds);
+    if (refreshed) return refreshed;
+    // Fall through to return possibly-expired token (SDK will get 401)
+    console.warn('[auth] Using possibly-expired token -- SDK may fail with 401');
+  }
+
+  return creds.claudeAiOauth.accessToken;
+}
+
 // Auto-set token at module load so SDK child processes inherit it
-const _autoToken = getOAuthToken();
-if (_autoToken && !process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-  process.env.CLAUDE_CODE_OAUTH_TOKEN = _autoToken;
-  console.log('[auth] OAuth token loaded from ~/.claude/.credentials.json');
+// Use top-level await (ESM) or sync fallback
+const _creds = readCredentials();
+const _token = _creds?.claudeAiOauth?.accessToken;
+if (_token && !process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = _token;
+  const expired = isTokenExpired(_creds!);
+  console.log(`[auth] OAuth token loaded from ~/.claude/.credentials.json${expired ? ' (EXPIRED -- will attempt refresh on first agent)' : ''}`);
 }
 
 export interface ExecutorResult {
@@ -68,10 +171,8 @@ async function executeAgent(
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? '64000',
   };
 
-  // Pass through auth tokens -- subscription or API key
-  // v3.4.0: Read from credentials file if env var not set
-  // Set in BOTH sdkEnv AND process.env -- SDK child process needs it in system env
-  const oauthToken = getOAuthToken();
+  // v3.8.0: Get token with auto-refresh if expired
+  const oauthToken = await getOAuthToken();
   if (oauthToken) {
     sdkEnv['CLAUDE_CODE_OAUTH_TOKEN'] = oauthToken;
     process.env['CLAUDE_CODE_OAUTH_TOKEN'] = oauthToken;

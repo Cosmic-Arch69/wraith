@@ -234,7 +234,21 @@ const server = http.createServer((req, res) => {
   if (path === '/api/mitre-heatmap') {
     const heatmap = readJson('mitre-heatmap.json')
     if (!heatmap) return res.writeHead(404).end('{"error":"No heatmap"}')
-    return res.end(JSON.stringify(heatmap))
+    // Normalize technique fields: id->techniqueId, name->techniqueName
+    const h = heatmap
+    if (h.techniques && Array.isArray(h.techniques)) {
+      h.techniques = h.techniques.map(t => ({
+        ...t,
+        techniqueId: t.techniqueId || t.id || '',
+        techniqueName: t.techniqueName || t.name || '',
+        tactic: t.tactic || '',
+        count: t.count ?? t.attempts ?? 0,
+        successCount: t.successCount ?? t.successes ?? 0,
+      }))
+    }
+    if (!h.generatedAt) h.generatedAt = h.generated_at || new Date().toISOString()
+    if (!h.tactics) h.tactics = []
+    return res.end(JSON.stringify(h))
   }
 
   // Ontology

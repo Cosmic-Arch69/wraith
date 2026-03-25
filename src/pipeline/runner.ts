@@ -457,8 +457,10 @@ async function spawnAgent(
     refused = REFUSAL_PATTERNS.some(p => outputText!.includes(p));
   }
 
-  // v3.6.0 BUG-NEW-1: Heuristic -- fast completion + few turns + no evidence + no attacks = likely refusal
-  if (!refused && duration < 30_000 && (result.turns ?? 0) < 10 && evidenceFiles.length === 0) {
+  // v3.9.0: Improved heuristic refusal detection
+  // Pattern: <= 10 turns + no attacks logged by THIS agent = refusal
+  // Removed time guard (28s was slipping through the 30s threshold)
+  if (!refused && (result.turns ?? 0) <= 10 && evidenceFiles.length === 0) {
     const attackLog = join(logDir, 'attacks.jsonl');
     let agentAttacks = 0;
     if (existsSync(attackLog)) {
@@ -467,8 +469,10 @@ async function spawnAgent(
         for (const line of lines) {
           try {
             const event = JSON.parse(line);
-            if (String(event.phase ?? '').includes(profile.prompt_template) ||
-                String(event.details ?? '').toLowerCase().includes(profile.prompt_template)) {
+            // v3.9.0: Match by agentId field (exact) or fallback to template name
+            if (event.agentId === agentId ||
+                String(event.phase ?? '').includes(profile.prompt_template) &&
+                String(event.details ?? '').toLowerCase().includes(profile.target_ip)) {
               agentAttacks++;
             }
           } catch { /* skip */ }
@@ -476,7 +480,7 @@ async function spawnAgent(
       } catch { /* skip */ }
     }
     if (agentAttacks === 0) {
-      console.log(`  [heuristic-refusal] ${agentId}: <30s, <10 turns, 0 attacks -- marking as refused`);
+      console.log(`  [heuristic-refusal] ${agentId}: <=10 turns, 0 attacks by this agent -- marking as refused`);
       refused = true;
     }
   }

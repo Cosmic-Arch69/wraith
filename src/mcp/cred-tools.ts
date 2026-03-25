@@ -124,6 +124,9 @@ export function handleCredTool(name: string, input: Record<string, unknown>): st
         protocol_valid: (input.protocol_valid as string[]) ?? [],
         protocol_failed: (input.protocol_failed as string[]) ?? [],
       });
+      if (!cred) {
+        return `Credential REJECTED: ${input.username} (source=${input.source}) -- unverified default credentials without validated hosts are not stored. Verify the credential works before storing.`;
+      }
       return `Credential stored: [${cred.id}] ${cred.username} (scope=${cred.scope}, source=${cred.source})`;
     }
 

@@ -30,7 +30,29 @@ export class CredentialStore {
     }
   }
 
-  add(cred: Omit<Credential, 'id' | 'discovered_at'>): Credential {
+  // v3.9.0: Sources that indicate verified credentials (actually tested or extracted)
+  private static VERIFIED_SOURCES = new Set([
+    'lsass', 'dcsync', 'sam', 'ntds', 'secretsdump',
+    'spray', 'bruteforce', 'kerberoast', 'asrep',
+    'sqli', 'responder', 'relay',
+  ]);
+
+  // Sources that indicate assumed/default creds (not verified)
+  private static UNVERIFIED_SOURCES = new Set([
+    'config', 'default', 'guess', 'osint', 'assumed',
+  ]);
+
+  add(cred: Omit<Credential, 'id' | 'discovered_at'>): Credential | null {
+    // v3.9.0: Reject unverified default credentials unless they have hosts_valid
+    const source = (cred.source || '').toLowerCase();
+    if (CredentialStore.UNVERIFIED_SOURCES.has(source) && cred.hosts_valid.length === 0) {
+      console.log(`  [cred-store] Rejected unverified credential: ${cred.username} (source=${cred.source}, no validated hosts)`);
+      return null;
+    }
+
+    // v3.9.0: Mark unverified creds so planner knows confidence level
+    const verified = CredentialStore.VERIFIED_SOURCES.has(source);
+
     const id = makeId(cred.username, cred.password, cred.hash);
 
     // v3.7.0 BUG-20: Check for existing entry with same username (different password/hash variant)
@@ -63,6 +85,9 @@ export class CredentialStore {
       id,
       discovered_at: new Date().toISOString(),
     };
+    if (!verified) {
+      console.log(`  [cred-store] Unverified credential added: ${cred.username} (source=${cred.source}) -- planner should verify before lateral use`);
+    }
     this.creds.set(id, newCred);
     this.persist();
     eventBus.emit('credential:discovered', { username: newCred.username, scope: newCred.scope, source: newCred.source });

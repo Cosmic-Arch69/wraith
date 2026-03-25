@@ -400,28 +400,9 @@ export function handleTool(name: string, input: Record<string, unknown>): string
         return `SKIP: host ${targetIp} is not reachable (SOAR block or down)`;
       }
 
-      // 2. Log intent (BEFORE log)
-      const agentName3 = process.env.WRAITH_AGENT_NAME || '';
-      const roundMatch3 = agentName3.match(/-r(\d+)/);
-      const roundId3 = roundMatch3 ? parseInt(roundMatch3[1], 10) : 0;
-
-      const intentEvent = {
-        timestamp: new Date().toISOString(),
-        phase,
-        technique,
-        techniqueName,
-        target: { ip: targetIp },
-        sourceIp: getSourceIp(),
-        tool,
-        result: 'pending' as const,
-        wazuhRuleExpected: wazuhRule,
-        details: `ATTEMPTING: ${techniqueName} against ${targetIp}`,
-        roundId: roundId3,
-        agentId: agentName3,
-      };
-      appendFileSync(ATTACK_LOG, JSON.stringify(intentEvent) + '\n');
-
-      return `PROCEED: ${targetIp} is reachable. Intent logged. Execute your attack and call log_attack() with the actual result.`;
+      // v3.9.0: Don't write pending intent to attacks.jsonl -- saves ~800 tokens per attack
+      // and eliminates orphaned pending entries. Only log_attack writes actual results.
+      return `PROCEED: ${targetIp} is reachable. Execute your attack and call log_attack() with the result.`;
     }
 
     default: {

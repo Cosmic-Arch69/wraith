@@ -173,6 +173,19 @@ export class Evaluator {
       case 'success':
         graph.updateNode(ip, { status: 'up' });
         delta.nodes_updated.push(ip);
+        // v3.9.0: Extract discovered services from successful scan results
+        if (attack.details && (attack.technique === 'T1046' || attack.tool?.includes('nmap'))) {
+          const portMatches = attack.details.match(/(\d+)\/tcp\s+\(([^)]+)\)/g) ??
+                              attack.details.match(/(\d+)\/tcp/g) ?? [];
+          const services = portMatches.map(m => {
+            const port = m.match(/(\d+)/)?.[1];
+            const svc = m.match(/\(([^)]+)\)/)?.[1] || '';
+            return port ? (svc ? `${svc}:${port}` : `tcp:${port}`) : null;
+          }).filter(Boolean) as string[];
+          if (services.length > 0) {
+            graph.updateNode(ip, { services });
+          }
+        }
         // v3.7.0 BUG-18: Update hostname if node currently uses IP as hostname
         {
           const currentNode = graph.queryNode(ip);
@@ -195,6 +208,23 @@ export class Evaluator {
               graph.updateNode(ip, { access_level: 'system' });
               delta.access_levels_changed.push({ ip, from: prev, to: 'system' });
             }
+          }
+        }
+        // v3.9.0: Discover new hosts from attack output (internal IPs, routing tables)
+        if (attack.details) {
+          // Match internal IPs like 172.16.20.x, 192.168.x.x that aren't the target
+          const internalIPs = attack.details.match(/\b(172\.16\.\d+\.\d+|192\.168\.\d+\.\d+)\b/g) ?? [];
+          for (const discoveredIP of [...new Set(internalIPs)]) {
+            if (discoveredIP === ip) continue; // Skip self
+            if (graph.queryNode(discoveredIP)) continue; // Already known
+            // Extract hostname if mentioned near the IP
+            const hostnamePattern = new RegExp(`(DC1|WIN\\d+PC\\d+|[A-Z][A-Z0-9-]+)\\s*[:(]?\\s*${discoveredIP.replace(/\./g, '\\.')}|${discoveredIP.replace(/\./g, '\\.')}\\s*[:(]?\\s*(DC1|WIN\\d+PC\\d+|[A-Z][A-Z0-9-]+)`, 'i');
+            const hostMatch = attack.details.match(hostnamePattern);
+            const hostname = hostMatch?.[1] || hostMatch?.[2] || discoveredIP;
+            graph.initNode(discoveredIP, hostname);
+            graph.addEdge(ip, discoveredIP, 'discovered-via-recon');
+            delta.nodes_added.push(discoveredIP);
+            delta.edges_added++;
           }
         }
         // v3.6.0 BUG-NEW-4/7: Monotonic access level updates for lateral and privesc

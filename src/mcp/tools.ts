@@ -239,7 +239,12 @@ export function handleTool(name: string, input: Record<string, unknown>): string
     }
 
     case 'log_attack': {
-      const event: AttackEvent = {
+      // v3.9.0: Extract round number from agent name (e.g., "recon-r1-10.0.0.183" -> 1)
+      const agentName = process.env.WRAITH_AGENT_NAME || '';
+      const roundMatch = agentName.match(/-r(\d+)/);
+      const roundId = roundMatch ? parseInt(roundMatch[1], 10) : 0;
+
+      const event = {
         timestamp: new Date().toISOString(),
         phase: input.phase as string,
         technique: input.technique as string,
@@ -255,6 +260,8 @@ export function handleTool(name: string, input: Record<string, unknown>): string
         result: input.result as AttackEvent['result'],
         wazuhRuleExpected: input.wazuhRuleExpected as string,
         details: input.details as string,
+        roundId,
+        agentId: agentName,
       };
       appendFileSync(ATTACK_LOG, JSON.stringify(event) + '\n');
       eventBus.emit('attack:logged', event);
@@ -370,7 +377,12 @@ export function handleTool(name: string, input: Record<string, unknown>): string
 
       if (!reachable) {
         // Log the skip event
-        const skipEvent: AttackEvent = {
+        // v3.9.0: Include round + agent in all attack log entries
+        const agentName2 = process.env.WRAITH_AGENT_NAME || '';
+        const roundMatch2 = agentName2.match(/-r(\d+)/);
+        const roundId2 = roundMatch2 ? parseInt(roundMatch2[1], 10) : 0;
+
+        const skipEvent = {
           timestamp: new Date().toISOString(),
           phase,
           technique,
@@ -378,16 +390,22 @@ export function handleTool(name: string, input: Record<string, unknown>): string
           target: { ip: targetIp },
           sourceIp: getSourceIp(),
           tool,
-          result: 'blocked',
+          result: 'blocked' as const,
           wazuhRuleExpected: wazuhRule,
           details: `SOAR block or host down detected via preflight_check -- skipping attack on ${targetIp}`,
+          roundId: roundId2,
+          agentId: agentName2,
         };
         appendFileSync(ATTACK_LOG, JSON.stringify(skipEvent) + '\n');
         return `SKIP: host ${targetIp} is not reachable (SOAR block or down)`;
       }
 
       // 2. Log intent (BEFORE log)
-      const intentEvent: AttackEvent = {
+      const agentName3 = process.env.WRAITH_AGENT_NAME || '';
+      const roundMatch3 = agentName3.match(/-r(\d+)/);
+      const roundId3 = roundMatch3 ? parseInt(roundMatch3[1], 10) : 0;
+
+      const intentEvent = {
         timestamp: new Date().toISOString(),
         phase,
         technique,
@@ -395,9 +413,11 @@ export function handleTool(name: string, input: Record<string, unknown>): string
         target: { ip: targetIp },
         sourceIp: getSourceIp(),
         tool,
-        result: 'pending',  // placeholder -- will be updated by agent after actual attempt
+        result: 'pending' as const,
         wazuhRuleExpected: wazuhRule,
         details: `ATTEMPTING: ${techniqueName} against ${targetIp}`,
+        roundId: roundId3,
+        agentId: agentName3,
       };
       appendFileSync(ATTACK_LOG, JSON.stringify(intentEvent) + '\n');
 

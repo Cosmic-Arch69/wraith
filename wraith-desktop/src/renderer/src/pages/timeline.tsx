@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { getRoundResults } from "@/lib/api-extended";
 import type { RoundResult, KillChainPhase, AgentSummary } from "@/lib/api-extended";
+import { useEngagementStore } from "@/stores/engagement-store";
 import { cn } from "@/lib/utils";
 
 // -----------------------------------------------------------------------
@@ -321,10 +322,7 @@ export default function TimelinePage() {
           {error}
         </div>
       ) : rounds.length === 0 ? (
-        <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          <Clock className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
-          <p>Timeline populates when an engagement has run at least one round.</p>
-        </div>
+        <LiveAttackTimeline />
       ) : (
         <div className="relative flex flex-col gap-4">
           {/* Continuous vertical line */}
@@ -335,6 +333,56 @@ export default function TimelinePage() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// -----------------------------------------------------------------------
+// Live attack timeline (shown when no rounds have completed yet)
+// -----------------------------------------------------------------------
+
+function LiveAttackTimeline() {
+  const attacks = useEngagementStore((s) => s.recentAttacks);
+  const status = useEngagementStore((s) => s.engagementStatus);
+
+  if (attacks.length === 0) {
+    return (
+      <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+        <Clock className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
+        <p>Waiting for attacks... {status?.phase === 'attack' ? 'Round 1 in progress.' : ''}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between px-1 mb-2">
+        <p className="stat-label">Live Attacks (Round in progress)</p>
+        <span className="text-[10px] text-muted-foreground tabular-nums">{attacks.length} events</span>
+      </div>
+      {attacks.map((a, i) => {
+        const statusColor = (a.status as string) === 'success' ? 'text-emerald-400'
+          : (a.status as string) === 'failed' || a.status === 'failure' ? 'text-red-400'
+          : (a.status as string) === 'blocked' ? 'text-amber-400'
+          : 'text-zinc-500';
+        const rowBg = (a.status as string) === 'success' ? 'bg-emerald-950/15'
+          : (a.status as string) === 'blocked' ? 'bg-red-950/15'
+          : '';
+        return (
+          <div key={a.id || i} className={cn("flex items-center gap-3 px-3 py-1.5 border-b border-border/20 text-[11px]", rowBg)}>
+            <span className="text-zinc-600 tabular-nums shrink-0">
+              {new Date(a.timestamp).toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+            </span>
+            <span className={cn("font-semibold uppercase w-[70px] shrink-0", statusColor)}>
+              {(a.status as string) || 'pending'}
+            </span>
+            <span className="text-zinc-300 font-mono">{a.tool || '?'}</span>
+            <span className="text-zinc-500">on</span>
+            <span className="text-zinc-300 font-mono">{a.target}</span>
+            {a.mitreId && <span className="text-zinc-600 ml-auto">({a.mitreId})</span>}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -198,6 +198,7 @@ export interface EngagementStatus {
   startTime?: string;
   target?: string;
   domain?: string;
+  agentsSpawned?: number;
 }
 
 // -----------------------------------------------------------------------

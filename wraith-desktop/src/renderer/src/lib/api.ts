@@ -89,7 +89,24 @@ export async function getReport(): Promise<ReportData> {
 
 /** Current engagement status and phase. */
 export async function getEngagementStatus(): Promise<EngagementStatus> {
-  return apiFetch<EngagementStatus>("/api/status");
+  const raw = await apiFetch<Record<string, unknown>>("/api/status");
+  // Map engine state names to frontend phase names
+  const PHASE_MAP: Record<string, string> = {
+    'RECON': 'recon', 'ATTACK_LOOP': 'attack', 'REPORTING': 'reporting',
+    'COMPLETE': 'complete', 'IDLE': 'idle', 'ERROR': 'error',
+    'recon': 'recon', 'attack_loop': 'attack', 'attack': 'attack',
+    'reporting': 'reporting', 'complete': 'complete', 'idle': 'idle',
+  };
+  const rawPhase = String(raw.phase || raw.state || 'idle');
+  return {
+    phase: (PHASE_MAP[rawPhase] || rawPhase.toLowerCase()) as EngagementStatus['phase'],
+    currentRound: raw.currentRound as number,
+    maxRounds: raw.maxRounds as number,
+    startTime: (raw.startTime || raw.startedAt) as string,
+    target: raw.target as string,
+    domain: (raw.domain || (raw.config as Record<string, unknown>)?.domain) as string,
+    agentsSpawned: raw.agentsSpawned as number,
+  };
 }
 
 /** SSE stream URL -- used by useWraithSse hook. */

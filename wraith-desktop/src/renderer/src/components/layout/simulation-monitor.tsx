@@ -1,27 +1,15 @@
-// Simulation Monitor -- MiroFish-style bottom log panel
-// Shows attack events + pipeline events in real-time, always visible at bottom
-// Populates from /api/attacks on load, then appends live pipeline IPC events
+// Simulation Monitor -- engine terminal output
+// Shows pipeline lifecycle events: agent spawn/complete, SDK messages, errors
+// NOT attack results (those are in Dashboard Live Feed + Timeline page)
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePipelineStore } from '@/stores/pipeline-store'
 import { ChevronUp, ChevronDown } from 'lucide-react'
-
-const BASE_URL = 'http://localhost:3001'
 
 interface MonitorEntry {
   time: string
   msg: string
-  type: 'info' | 'success' | 'error' | 'warn' | 'phase' | 'attack' | 'cred'
-}
-
-function formatTime(ts: string): string {
-  try {
-    const d = new Date(ts)
-    if (isNaN(d.getTime())) return ts.slice(0, 12)
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
-  } catch {
-    return '??:??:??'
-  }
+  type: 'info' | 'success' | 'error' | 'warn' | 'phase'
 }
 
 export function SimulationMonitor(): React.JSX.Element {
@@ -30,91 +18,20 @@ export function SimulationMonitor(): React.JSX.Element {
   const logEndRef = useRef<HTMLDivElement>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [entries, setEntries] = useState<MonitorEntry[]>([])
-  const fetchedRef = useRef(false)
 
-  // Fetch attack events from API on mount (populates with RUN-14 data)
-  const fetchAttackEvents = useCallback(async () => {
-    if (fetchedRef.current) return
-    try {
-      const res = await fetch(`${BASE_URL}/api/attacks`, { cache: 'no-store' })
-      if (!res.ok) return
-      const attacks = await res.json()
-      if (!Array.isArray(attacks) || attacks.length === 0) return
-
-      fetchedRef.current = true
-      const attackEntries: MonitorEntry[] = attacks.map((a: {
-        timestamp?: string
-        technique?: string
-        techniqueName?: string
-        result?: string
-        status?: string
-        target?: { ip?: string } | string
-        tool?: string
-        phase?: string
-        details?: string
-      }) => {
-        const result = a.result || a.status || 'unknown'
-        const targetIp = typeof a.target === 'string' ? a.target : a.target?.ip || '?'
-        const technique = a.techniqueName || a.technique || '?'
-        const tool = a.tool || '?'
-
-        let type: MonitorEntry['type'] = 'attack'
-        if (result === 'success') type = 'success'
-        else if (result === 'blocked') type = 'warn'
-        else if (result === 'failed') type = 'error'
-
-        return {
-          time: formatTime(a.timestamp || ''),
-          msg: `[${result.toUpperCase()}] ${technique} on ${targetIp} via ${tool}${a.details ? ' -- ' + String(a.details).slice(0, 80) : ''}`,
-          type,
-        }
-      })
-
-      // Also fetch credentials
-      try {
-        const credRes = await fetch(`${BASE_URL}/api/credentials`, { cache: 'no-store' })
-        if (credRes.ok) {
-          const creds = await credRes.json()
-          if (Array.isArray(creds)) {
-            for (const c of creds) {
-              attackEntries.push({
-                time: formatTime(c.discovered_at || ''),
-                msg: `[CREDENTIAL] ${c.username} (${c.scope}) via ${c.source} -- valid on ${(c.hosts_valid || []).join(', ')}`,
-                type: 'cred',
-              })
-            }
-          }
-        }
-      } catch { /* skip */ }
-
-      // Sort by time
-      attackEntries.sort((a, b) => a.time.localeCompare(b.time))
-      setEntries(attackEntries)
-    } catch { /* API not available yet */ }
-  }, [])
-
+  // Convert pipeline logs to monitor entries
+  const prevLen = useRef(0)
   useEffect(() => {
-    fetchAttackEvents()
-    // Retry every 5s if API wasn't ready
-    const interval = setInterval(() => {
-      if (!fetchedRef.current) fetchAttackEvents()
-    }, 5000)
-    return () => clearInterval(interval)
-  }, [fetchAttackEvents])
-
-  // Merge pipeline logs as they come in
-  const prevPipelineLen = useRef(0)
-  useEffect(() => {
-    if (pipelineLogs.length <= prevPipelineLen.current) return
-    const newLogs = pipelineLogs.slice(prevPipelineLen.current)
-    prevPipelineLen.current = pipelineLogs.length
+    if (pipelineLogs.length <= prevLen.current) return
+    const newLogs = pipelineLogs.slice(prevLen.current)
+    prevLen.current = pipelineLogs.length
 
     const newEntries: MonitorEntry[] = newLogs.map((line) => {
       let type: MonitorEntry['type'] = 'info'
-      if (line.includes('[stderr]') || line.includes('ERROR')) type = 'error'
-      else if (line.includes('SUCCESS') || line.includes('[done]') || line.includes('✓')) type = 'success'
-      else if (line.includes('[pipeline]') || line.includes('[api]')) type = 'phase'
-      else if (line.includes('WARN')) type = 'warn'
+      if (line.includes('[stderr]') || line.includes('ERROR') || line.includes('Error:')) type = 'error'
+      else if (line.includes('[done]') || line.includes('SUCCESS') || line.includes('success')) type = 'success'
+      else if (line.includes('[pipeline]') || line.includes('[api]') || line.includes('[spawn]')) type = 'phase'
+      else if (line.includes('WARN') || line.includes('[timeout]') || line.includes('[hard-block]')) type = 'warn'
 
       const now = new Date()
       return {
@@ -124,7 +41,7 @@ export function SimulationMonitor(): React.JSX.Element {
       }
     })
 
-    setEntries((prev) => [...prev, ...newEntries].slice(-500))
+    setEntries((prev) => [...prev, ...newEntries].slice(-300))
   }, [pipelineLogs])
 
   // Auto-scroll
@@ -135,78 +52,61 @@ export function SimulationMonitor(): React.JSX.Element {
   }, [entries.length, collapsed])
 
   const msgColors: Record<MonitorEntry['type'], string> = {
-    info: '#888',
+    info: '#64748b',
     success: '#4ade80',
     error: '#f87171',
     warn: '#fbbf24',
     phase: '#60a5fa',
-    attack: '#c8cdd8',
-    cred: '#a78bfa',
   }
 
   const isActive = runState === 'running' || runState === 'starting'
+  const label = isActive ? 'RUNNING' : runState === 'complete' ? 'COMPLETE' : runState === 'error' ? 'ERROR' : 'IDLE'
 
   return (
-    <div
-      className="shrink-0 border-t font-mono"
-      style={{ backgroundColor: '#000', borderColor: '#1a1a1a' }}
-    >
-      {/* Header */}
-      <div
-        className="flex items-center justify-between px-4 py-1.5 cursor-pointer select-none"
-        style={{ borderBottom: collapsed ? 'none' : '1px solid #1a1a1a' }}
-        onClick={() => setCollapsed(!collapsed)}
+    <div className="shrink-0 border-t border-border bg-[#0a0d14]">
+      {/* Header bar -- always visible */}
+      <button
+        type="button"
+        onClick={() => setCollapsed((c) => !c)}
+        className="w-full flex items-center justify-between px-4 py-1.5 text-left hover:bg-zinc-900/50 transition-colors"
       >
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] tracking-widest" style={{ color: '#555' }}>
-            SIMULATION MONITOR
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-semibold tracking-widest uppercase text-muted-foreground">
+            Engine Output
           </span>
           {isActive && (
             <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ backgroundColor: '#e85d3a' }} />
-              <span className="text-[10px]" style={{ color: '#e85d3a' }}>LIVE</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="text-[10px] text-emerald-500">LIVE</span>
             </span>
           )}
-          {!isActive && entries.length > 0 && (
-            <span className="text-[10px]" style={{ color: '#4ade80' }}>REPLAY</span>
-          )}
-          <span className="text-[10px]" style={{ color: '#333' }}>
-            {entries.length} events
-          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums">{entries.length} events</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[10px]" style={{ color: '#333' }}>
-            {runState === 'idle' && entries.length > 0 ? 'RUN-14' : runState.toUpperCase()}
-          </span>
+          <span className="text-[10px] text-zinc-600 uppercase tracking-wider">{label}</span>
           {collapsed ? (
-            <ChevronUp className="w-3 h-3" style={{ color: '#444' }} />
+            <ChevronUp className="w-3 h-3 text-muted-foreground" />
           ) : (
-            <ChevronDown className="w-3 h-3" style={{ color: '#444' }} />
+            <ChevronDown className="w-3 h-3 text-muted-foreground" />
           )}
         </div>
-      </div>
+      </button>
 
       {/* Log content */}
       {!collapsed && (
-        <div
-          className="overflow-y-auto px-4 py-1"
-          style={{ height: 140, scrollbarWidth: 'thin', scrollbarColor: '#222 transparent' }}
-        >
+        <div className="h-32 overflow-y-auto scrollbar-thin font-mono text-[11px] leading-relaxed px-1">
           {entries.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <span className="text-[11px]" style={{ color: '#333' }}>
-                Waiting for pipeline events...
-              </span>
+            <div className="flex items-center justify-center h-full text-zinc-700 text-xs">
+              {isActive ? 'Waiting for engine output...' : 'No engine output.'}
             </div>
           ) : (
             entries.map((entry, i) => (
-              <div key={i} className="flex gap-3 py-0.5" style={{ fontSize: '11px', lineHeight: '1.5' }}>
-                <span className="shrink-0" style={{ color: '#444', minWidth: 62 }}>
-                  {entry.time}
-                </span>
-                <span style={{ color: msgColors[entry.type], wordBreak: 'break-all' }}>
-                  {entry.msg}
-                </span>
+              <div
+                key={i}
+                className="flex items-start gap-2 px-3 py-0.5 hover:bg-zinc-900/30"
+              >
+                <span className="text-zinc-700 tabular-nums shrink-0">{entry.time}</span>
+                <span style={{ color: msgColors[entry.type] }}>{entry.msg}</span>
               </div>
             ))
           )}

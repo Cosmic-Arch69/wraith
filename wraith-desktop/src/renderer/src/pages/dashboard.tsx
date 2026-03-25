@@ -157,7 +157,8 @@ export default function DashboardPage() {
   const currentRound = engagementStatus?.currentRound ?? rounds.length;
   const maxRounds = engagementStatus?.maxRounds ?? currentRound;
   const killChain = computeKillChain(recentAttacks);
-  const totalAgents = rounds.reduce((sum, r) => sum + r.attackCount, 0);
+  // Use agentsSpawned from live engagement status (works during round), fallback to rounds sum (post-run)
+  const totalAgents = engagementStatus?.agentsSpawned ?? rounds.reduce((sum, r) => sum + r.attackCount, 0);
 
   // SOAR detection rate
   const blockedCount = recentAttacks.filter((a) => (a.status as string) === "blocked").length;

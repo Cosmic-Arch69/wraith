@@ -285,7 +285,17 @@ export class AttackPlanner {
       }
     }
 
+    // Part 3: Ontology-driven agents (v3.9.0) -- use notable entities to spawn targeted agents
+    if (agents.length < maxAgents && this.ontology) {
+      const ontAgents = this.ontologyDrivenAgents(round, config, spawnedCombos);
+      for (const agent of ontAgents) {
+        if (agents.length >= maxAgents) break;
+        agents.push(agent);
+      }
+    }
+
     const credDriven = agents.filter(a => ['kerberoast', 'lateral', 'privesc'].includes(a.prompt_template)).length;
+    const ontDriven = agents.filter(a => a.context_vars?.ontology_entity).length;
     // v3.6.0 BUG-NEW-11: Hard block repeat 0-turn failures in deterministic plan
     const detBlocked = this.getHardBlockedCombos(history);
     const filteredAgents = detBlocked.size > 0
@@ -310,7 +320,7 @@ export class AttackPlanner {
       agents_to_spawn: filteredAgents,
       agents_to_skip: [],
       objective_status: objectiveStatus,
-      reasoning: `Deterministic fallback: ${filteredAgents.length} agents (${credDriven} credential-driven) for ${viableVectors.length} targets.`,
+      reasoning: `Deterministic fallback: ${filteredAgents.length} agents (${credDriven} credential-driven, ${ontDriven} ontology-driven) for ${viableVectors.length} targets.`,
       next_milestone: filteredAgents.length > 0
         ? `Execute ${filteredAgents[0].technique_name} against ${filteredAgents[0].target_ip}`
         : 'No viable vectors remaining',
@@ -436,6 +446,95 @@ export class AttackPlanner {
       }
     }
 
+    return agents;
+  }
+
+  // v3.9.0: Ontology-driven agent spawning (MiroFish pattern)
+  // Reads notable entities from ontology and maps them to targeted agents
+  private ontologyDrivenAgents(
+    round: number,
+    config: WraithV3Config,
+    spawnedCombos: Set<string>,
+  ): AgentProfile[] {
+    if (!this.ontology?.notable_entities) return [];
+    const agents: AgentProfile[] = [];
+    const stealth = config.planning?.stealth_mode ? 'quiet' as const : 'moderate' as const;
+
+    for (const entity of this.ontology.notable_entities) {
+      const type = (entity.type || '').toLowerCase();
+      const name = entity.name || '';
+      const host = (entity.host || '').match(/(\d+\.\d+\.\d+\.\d+)/)?.[1] || '';
+      if (!host) continue;
+
+      let template: string | null = null;
+      let technique = '';
+      let techniqueName = '';
+      let priority = 6;
+      let context = '';
+
+      // Map ontology entity types to agent templates
+      if (type === 'webshell' || name.toLowerCase().includes('webshell') || name.toLowerCase().includes('rce')) {
+        template = 'cmdi';
+        technique = 'T1059.004';
+        techniqueName = 'Web Shell Command Execution';
+        priority = 9;
+        context = `Ontology finding: ${name} on ${host}. ${entity.significance?.substring(0, 200) || ''}`;
+      } else if (type === 'kerberosticket' || name.toLowerCase().includes('kerberos') || name.toLowerCase().includes('tgs')) {
+        template = 'kerberoast';
+        technique = 'T1558.003';
+        techniqueName = 'Kerberoasting (ontology-driven)';
+        priority = 8;
+        context = `Ontology finding: ${name}. ${entity.significance?.substring(0, 200) || ''}`;
+      } else if (type === 'credential' || name.toLowerCase().includes('password') || name.toLowerCase().includes('credential')) {
+        template = 'lateral';
+        technique = 'T1078';
+        techniqueName = 'Valid Accounts (ontology credential)';
+        priority = 8;
+        context = `Ontology finding: ${name}. Use discovered credential for lateral movement. ${entity.significance?.substring(0, 200) || ''}`;
+      } else if (type === 'vulnerability' && (name.toLowerCase().includes('phpinfo') || name.toLowerCase().includes('disclosure'))) {
+        template = 'recon';
+        technique = 'T1082';
+        techniqueName = 'System Information Discovery';
+        priority = 4;
+        context = `Ontology finding: ${name}. Gather configuration details. ${entity.significance?.substring(0, 200) || ''}`;
+      } else if (type === 'webapplication' || name.toLowerCase().includes('dvwa') || name.toLowerCase().includes('juice')) {
+        template = 'sqli';
+        technique = 'T1190';
+        techniqueName = 'Web Application Exploitation';
+        priority = 7;
+        context = `Ontology finding: ${name} on ${host}. ${entity.significance?.substring(0, 200) || ''}`;
+      }
+
+      if (!template) continue;
+
+      const combo = `${template}-${host}`;
+      if (spawnedCombos.has(combo)) continue;
+      spawnedCombos.add(combo);
+
+      const lib = AGENT_TEMPLATE_LIBRARY[template];
+      if (!lib) continue;
+
+      agents.push({
+        id: `${template}-r${round}-${host}-ont`,
+        technique,
+        technique_name: techniqueName,
+        target_ip: host,
+        prompt_template: template,
+        model_tier: lib.defaultTier,
+        turn_budget: lib.defaultTurnBudget,
+        timeout_sec: lib.defaultTimeout,
+        priority,
+        stealth_level: stealth,
+        depends_on: [],
+        context_vars: {
+          round_context: context,
+          ontology_entity: entity.name,
+        },
+      });
+    }
+
+    // Sort by priority (webshells and creds first)
+    agents.sort((a, b) => b.priority - a.priority);
     return agents;
   }
 

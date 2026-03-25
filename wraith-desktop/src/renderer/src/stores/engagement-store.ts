@@ -42,6 +42,10 @@ interface EngagementState {
   // Agent outputs (keyed agentId:roundId)
   agentOutputs: Record<string, AgentOutput>;
 
+  // Live feed events (persists across page switches)
+  feedEvents: Array<{ id: string; type: string; description: string; timestamp: string; status?: string }>;
+  feedIdCounter: number;
+
   // -----------------------------------------------------------------------
   // Actions
   // -----------------------------------------------------------------------
@@ -64,6 +68,8 @@ interface EngagementState {
   setMitreHeatmap: (heatmap: MitreHeatmap) => void;
 
   setAgentOutput: (output: AgentOutput) => void;
+
+  appendFeedEvent: (event: { type: string; description: string; timestamp: string; status?: string }) => void;
 
   reset: () => void;
 }
@@ -105,6 +111,8 @@ export const useEngagementStore = create<EngagementState>((set) => ({
   attackStats: initialAttackStats,
   mitreHeatmap: null,
   agentOutputs: {},
+  feedEvents: [],
+  feedIdCounter: 0,
 
   // Connection
   setSseConnected: (connected) => set({ sseConnected: connected }),
@@ -160,6 +168,13 @@ export const useEngagementStore = create<EngagementState>((set) => ({
       },
     })),
 
+  // Feed events (persist across page switches)
+  appendFeedEvent: (event) =>
+    set((state) => ({
+      feedEvents: [...state.feedEvents, { ...event, id: `evt-${state.feedIdCounter}` }].slice(-200),
+      feedIdCounter: state.feedIdCounter + 1,
+    })),
+
   // Full reset
   reset: () =>
     set({
@@ -172,5 +187,7 @@ export const useEngagementStore = create<EngagementState>((set) => ({
       attackStats: initialAttackStats,
       mitreHeatmap: null,
       agentOutputs: {},
+      feedEvents: [],
+      feedIdCounter: 0,
     }),
 }));

@@ -1,9 +1,9 @@
 
-import { useEffect, useCallback, useRef, useState } from "react";
+import { useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, Shield, Skull, Lock } from "lucide-react";
 import { useEngagementStore } from "@/stores/engagement-store";
-import { useWraithSse } from "@/hooks/use-wraith-sse";
+// SSE managed by SseBridge in App.tsx
 import {
   getGraph,
   getRounds,
@@ -12,7 +12,7 @@ import {
   getEngagementStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { SseEventType, AttackResult, GraphNode } from "@/lib/types";
+import type { AttackResult, GraphNode } from "@/lib/types";
 
 // -----------------------------------------------------------------------
 // Kill chain phases mapped from MITRE technique IDs
@@ -56,20 +56,14 @@ const eventStyles: Record<string, { bg: string; text: string; label: string }> =
   default: { bg: "bg-zinc-800", text: "text-zinc-400", label: "EVT" },
 };
 
-interface FeedEvent {
-  id: string;
-  type: SseEventType;
-  description: string;
-  timestamp: string;
-  status?: string;
-}
+// FeedEvent type now lives in engagement-store (persists across page switches)
 
 // -----------------------------------------------------------------------
 // Dashboard
 // -----------------------------------------------------------------------
 
 export default function DashboardPage() {
-  useWraithSse();
+  // SSE is managed by SseBridge in App.tsx -- no need to double-mount here
 
   const engagementStatus = useEngagementStore((s) => s.engagementStatus);
   const graph = useEngagementStore((s) => s.graph);
@@ -83,9 +77,8 @@ export default function DashboardPage() {
   const setRecentAttacks = useEngagementStore((s) => s.setRecentAttacks);
   const setEngagementStatus = useEngagementStore((s) => s.setEngagementStatus);
 
-  const [feedEvents, setFeedEvents] = useState<FeedEvent[]>([]);
+  const feedEvents = useEngagementStore((s) => s.feedEvents);
   const feedRef = useRef<HTMLDivElement>(null);
-  const feedIdRef = useRef(0);
 
   // ---- Initial data fetch ----
   const fetchAll = useCallback(async () => {
@@ -118,42 +111,37 @@ export default function DashboardPage() {
       if (attacks.length > prevAttackLen) {
         const newAttacks = attacks.slice(prevAttackLen);
         prevAttackLen = attacks.length;
-        setFeedEvents((evts) => {
-          const newEvts: FeedEvent[] = newAttacks.map((a) => ({
-            id: `atk-${feedIdRef.current++}`,
-            type: "attack_result" as SseEventType,
+        for (const a of newAttacks) {
+          useEngagementStore.getState().appendFeedEvent({
+            type: "attack_result",
             description: `${a.tool || "?"} on ${a.target || "?"}${a.mitreId ? ` (${a.mitreId})` : ""}`,
             timestamp: a.timestamp,
             status: a.status as string,
-          }));
-          return [...evts, ...newEvts].slice(-100);
-        });
+          });
+        }
       }
 
       if (creds.length > prevCredLen) {
         const newCreds = creds.slice(prevCredLen);
         prevCredLen = creds.length;
-        setFeedEvents((evts) => {
-          const newEvts: FeedEvent[] = newCreds.map((c) => ({
-            id: `cred-${feedIdRef.current++}`,
-            type: "credential_found" as SseEventType,
+        for (const c of newCreds) {
+          useEngagementStore.getState().appendFeedEvent({
+            type: "credential_found",
             description: `${c.username}${c.domain ? `@${c.domain}` : ""} [${c.type}]`,
             timestamp: c.foundAt,
-          }));
-          return [...evts, ...newEvts].slice(-100);
-        });
+          });
+        }
       }
 
       if (rnds.length > prevRoundLen) {
         const latest = rnds[rnds.length - 1];
         prevRoundLen = rnds.length;
         if (latest) {
-          setFeedEvents((evts) => [...evts, {
-            id: `rnd-${feedIdRef.current++}`,
-            type: "round_complete" as SseEventType,
+          useEngagementStore.getState().appendFeedEvent({
+            type: "round_complete",
             description: `Round ${latest.id} -- ${latest.successCount} success, ${latest.failureCount} fail`,
             timestamp: latest.completedAt ?? latest.startedAt,
-          }].slice(-100));
+          });
         }
       }
     });

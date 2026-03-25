@@ -1,18 +1,25 @@
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useEngagementStore } from '@/stores/engagement-store'
 import { usePipelineStore } from '@/stores/pipeline-store'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 import { Play, Square, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 
+// Ticking elapsed clock -- re-renders every second
 function ElapsedTime({ startTime }: { startTime: string | null }): React.JSX.Element {
-  if (!startTime) return <span className="text-muted-foreground">--:--:--</span>
+  const [, setTick] = useState(0)
 
-  const start = new Date(startTime).getTime()
-  const now = Date.now()
-  const elapsed = Math.floor((now - start) / 1000)
+  useEffect(() => {
+    if (!startTime) return
+    const interval = setInterval(() => setTick((t) => t + 1), 1000)
+    return () => clearInterval(interval)
+  }, [startTime])
+
+  if (!startTime) return <span className="text-muted-foreground tabular-nums">--:--:--</span>
+
+  const elapsed = Math.floor((Date.now() - new Date(startTime).getTime()) / 1000)
   const h = String(Math.floor(elapsed / 3600)).padStart(2, '0')
   const m = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0')
   const s = String(elapsed % 60).padStart(2, '0')
@@ -22,14 +29,6 @@ function ElapsedTime({ startTime }: { startTime: string | null }): React.JSX.Ele
       {h}:{m}:{s}
     </span>
   )
-}
-
-const phaseColors: Record<string, string> = {
-  recon: 'bg-blue-100 text-blue-700 border-blue-200',
-  attack: 'bg-red-100 text-red-700 border-red-200',
-  reporting: 'bg-amber-100 text-amber-700 border-amber-200',
-  complete: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  idle: 'bg-zinc-100 text-zinc-500 border-zinc-200',
 }
 
 const runStateConfig: Record<string, { icon: React.ReactNode; label: string; color: string }> = {
@@ -42,13 +41,10 @@ const runStateConfig: Record<string, { icon: React.ReactNode; label: string; col
 }
 
 export function Header(): React.JSX.Element {
-  const engagementStatus = useEngagementStore((s) => s.engagementStatus)
   const sseConnected = useEngagementStore((s) => s.sseConnected)
   const runState = usePipelineStore((s) => s.runState)
   const startedAt = usePipelineStore((s) => s.startedAt)
 
-  const phase = engagementStatus?.phase ?? 'idle'
-  const phaseClass = phaseColors[phase] ?? phaseColors.idle
   const stateConfig = runStateConfig[runState] ?? runStateConfig.idle
 
   const handleStop = (): void => {
@@ -95,33 +91,20 @@ export function Header(): React.JSX.Element {
 
       <Separator orientation="vertical" className="h-5" />
 
-      {/* SSE connection dot */}
+      {/* SSE connection -- persistent across all pages */}
       <div className="flex items-center gap-1.5">
         <div
           className={cn(
             'w-1.5 h-1.5 rounded-full',
-            sseConnected ? 'bg-emerald-500' : 'bg-zinc-300'
+            sseConnected ? 'bg-emerald-500' : 'bg-zinc-500'
           )}
         />
-        <span className="text-[10px] text-muted-foreground">
+        <span className={cn("text-[10px]", sseConnected ? "text-emerald-500" : "text-muted-foreground")}>
           {sseConnected ? 'data feed' : 'offline'}
         </span>
       </div>
 
-      {/* Phase badge (only when running/complete) */}
-      {phase !== 'idle' && (
-        <>
-          <Separator orientation="vertical" className="h-5" />
-          <Badge
-            variant="outline"
-            className={cn('text-[10px] tracking-widest uppercase px-2', phaseClass)}
-          >
-            {phase}
-          </Badge>
-        </>
-      )}
-
-      {/* Elapsed time (right side) */}
+      {/* Elapsed time (right side) -- ticks every second */}
       <div className="ml-auto flex items-center gap-2">
         <span className="text-[10px] text-muted-foreground">elapsed</span>
         <ElapsedTime startTime={startedAt} />

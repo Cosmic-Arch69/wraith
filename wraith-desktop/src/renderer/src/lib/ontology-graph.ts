@@ -253,11 +253,14 @@ export function materializeOntologyGraph(
         },
       })
 
-      // Connect to host
-      const hostId = `host:${notable.host}`
-      if (nodeIds.has(hostId)) {
-        const rel = getRelationshipForNotable(entityType)
-        addEdge(hostId, nodeId, rel)
+      // Connect to host -- extract IP from "10.0.0.183 (WIN10PC1)" format
+      const hostIp = (notable.host || '').match(/(\d+\.\d+\.\d+\.\d+)/)?.[1]
+      if (hostIp) {
+        const hostId = `host:${hostIp}`
+        if (nodeIds.has(hostId)) {
+          const rel = getRelationshipForNotable(entityType)
+          addEdge(hostId, nodeId, rel)
+        }
       }
     }
   }

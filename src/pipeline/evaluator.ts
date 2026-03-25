@@ -186,14 +186,41 @@ export class Evaluator {
             graph.updateNode(ip, { services });
           }
         }
-        // v3.7.0 BUG-18: Update hostname if node currently uses IP as hostname
+        // v3.9.0: Hostname discovery -- in external mode, don't rename the WAN node.
+        // Instead, create a separate internal node linked via port-forward.
         {
           const currentNode = graph.queryNode(ip);
-          if (currentNode && currentNode.host === ip && attack.details) {
+          if (currentNode && attack.details) {
             const hostnameMatch = attack.details.match(/hostname[:\s]+([A-Za-z0-9_.-]+)/i) ??
                                   attack.details.match(/\b(pfSense|DC\d|Win\d+PC\d+|[A-Z][A-Z0-9-]+\.[a-z]+)\b/);
             if (hostnameMatch) {
-              graph.updateNode(ip, { host: hostnameMatch[1] } as Partial<import('../types/index.js').AttackGraphNode>);
+              const discoveredHostname = hostnameMatch[1];
+              const snapshot = graph.getGraphSnapshot();
+              const isWanNode = snapshot.wan_ip === ip;
+              const isExternalMode = snapshot.engagement_type === 'external';
+
+              if (isWanNode && isExternalMode) {
+                // WAN node in external mode -- keep perimeter label, create internal node
+                // Check if there's an internal IP in the details (e.g., "internal IP 172.16.20.103")
+                const internalIpMatch = attack.details.match(/internal\s+(?:IP|ip|address)[:\s]*(\d+\.\d+\.\d+\.\d+)/i)
+                  ?? attack.details.match(/\b(172\.16\.\d+\.\d+|192\.168\.\d+\.\d+)\b/);
+                if (internalIpMatch) {
+                  const internalIp = internalIpMatch[1];
+                  if (!graph.queryNode(internalIp)) {
+                    graph.initNode(internalIp, discoveredHostname);
+                    graph.addEdge(ip, internalIp, 'port-forward');
+                    delta.nodes_added.push(internalIp);
+                    delta.edges_added++;
+                  }
+                }
+                // Label WAN node as perimeter if still using raw IP
+                if (currentNode.host === ip) {
+                  graph.updateNode(ip, { host: `pfSense-WAN` } as Partial<import('../types/index.js').AttackGraphNode>);
+                }
+              } else if (currentNode.host === ip) {
+                // Non-WAN node or internal mode -- rename normally
+                graph.updateNode(ip, { host: discoveredHostname } as Partial<import('../types/index.js').AttackGraphNode>);
+              }
             }
           }
         }

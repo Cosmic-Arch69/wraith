@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.38",
-    "@anthropic-ai/claude-code": "latest",
+    "@anthropic-ai/claude-code": "2.1.75",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "cors": "^2.8.6",
     "dotenv": "^16.4.5",

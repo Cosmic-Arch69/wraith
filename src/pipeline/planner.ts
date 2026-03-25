@@ -180,7 +180,11 @@ export class AttackPlanner {
       // v3.1.0 E4: Retry JSON parse before fallback (BUG-13 fix)
       let plan: ActionPlan | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await runAgent(prompt, 'planner', 'medium', {}, 30);  // v3.6.0: increased from 20
+        // v3.9.0: Planner uses Opus with max extended thinking -- it's the brain
+        const result = await runAgent(prompt, 'planner', 'large', {}, 30, undefined, {
+          thinking: { type: 'adaptive' },
+          thinkingLevel: 'max',
+        });
         if (!result.success || !result.result) continue;
         try {
           plan = this.extractJSON(result.result) as ActionPlan;

@@ -232,13 +232,20 @@ async function spawnAgent(
     profile.timeout_sec = minTimeout;
   }
 
-  // v3.6.0 BUG-NEW-6: Heartbeat-aware timeout with cancellation
+  // v3.9.0: Cap agent model to Sonnet (planner often requests Opus unnecessarily)
+  // Planner is the brain (Opus), agents are the hands (Sonnet)
+  const cappedTier = profile.model_tier === 'large' ? 'medium' as const : profile.model_tier;
+  if (cappedTier !== profile.model_tier) {
+    console.log(`  [model-cap] ${agentId}: ${profile.model_tier} -> ${cappedTier}`);
+  }
+
   const handle = startAgent(
     fullPrompt,
     agentId,
-    profile.model_tier,
+    cappedTier,
     mcpServers,
     profile.turn_budget,
+    { thinking: { type: 'adaptive' }, thinkingLevel: 'medium' },
   );
 
   const HEARTBEAT_INTERVAL_MS = 30_000;

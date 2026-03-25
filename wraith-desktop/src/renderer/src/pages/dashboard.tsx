@@ -112,11 +112,14 @@ export default function DashboardPage() {
         const newAttacks = attacks.slice(prevAttackLen);
         prevAttackLen = attacks.length;
         for (const a of newAttacks) {
+          // Skip pending intents -- only show resolved attacks
+          const st = a.status as string;
+          if (st === 'pending' || st === 'skipped') continue;
           useEngagementStore.getState().appendFeedEvent({
             type: "attack_result",
             description: `${a.tool || "?"} on ${a.target || "?"}${a.mitreId ? ` (${a.mitreId})` : ""}`,
             timestamp: a.timestamp,
-            status: a.status as string,
+            status: st,
           });
         }
       }
@@ -127,8 +130,8 @@ export default function DashboardPage() {
         for (const c of newCreds) {
           useEngagementStore.getState().appendFeedEvent({
             type: "credential_found",
-            description: `${c.username}${c.domain ? `@${c.domain}` : ""} [${c.type}]`,
-            timestamp: c.foundAt,
+            description: `${c.username}${c.domain ? `@${c.domain}` : ""} [${(c as any).type || (c as any).source || "unknown"}]`,
+            timestamp: c.foundAt || (c as any).discovered_at || new Date().toISOString(),
           });
         }
       }

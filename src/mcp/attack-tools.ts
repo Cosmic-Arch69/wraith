@@ -4,6 +4,7 @@
 
 import { execSync } from 'node:child_process';
 import { ScopeEnforcer } from '../services/scope-enforcer.js';
+import { parseToolOutput } from './output-parsers.js';
 
 // v3.7.0: Scope enforcer -- initialized from env when MCP server starts
 let scopeEnforcer: ScopeEnforcer | null = null;
@@ -18,6 +19,11 @@ function getScope(): ScopeEnforcer | null {
 const HOME = process.env.HOME ?? '';
 const TOOL_PATH = `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
 
+// v4.0: Cap output to prevent context overflow in agents
+// Noisy tools (nmap -A, nuclei) can produce 50KB+ -- agent context is finite
+const MAX_OUTPUT_BYTES = 32_768; // 32KB cap
+const LOG_DIR = process.env.WRAITH_LOG_DIR ?? '/tmp';
+
 function run(cmd: string, timeoutSec: number = 120): string {
   try {
     const output = execSync(cmd, {
@@ -26,10 +32,25 @@ function run(cmd: string, timeoutSec: number = 120): string {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, PATH: TOOL_PATH },
     });
-    return output || '(no output)';
+    if (!output) return '(no output)';
+    // v4.0: Truncate large output, save full version to file
+    if (output.length > MAX_OUTPUT_BYTES) {
+      const truncFile = `${LOG_DIR}/tool-output-${Date.now()}.txt`;
+      try {
+        const { writeFileSync } = require('node:fs');
+        writeFileSync(truncFile, output);
+      } catch { /* non-critical */ }
+      return output.substring(0, MAX_OUTPUT_BYTES) +
+        `\n\n[TRUNCATED -- ${output.length} bytes total. Full output saved to ${truncFile}. Use read_file to access if needed.]`;
+    }
+    return output;
   } catch (err: unknown) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
-    return `ERROR:\n${e.stdout ?? ''}\n${e.stderr ?? ''}\n${e.message ?? ''}`;
+    const errOutput = `ERROR:\n${e.stdout ?? ''}\n${e.stderr ?? ''}\n${e.message ?? ''}`;
+    if (errOutput.length > MAX_OUTPUT_BYTES) {
+      return errOutput.substring(0, MAX_OUTPUT_BYTES) + '\n[ERROR OUTPUT TRUNCATED]';
+    }
+    return errOutput;
   }
 }
 
@@ -442,7 +463,26 @@ export const ATTACK_TOOL_NAMES: string[] = ATTACK_TOOLS.map(t => t.name);
 
 // ── Handler ─────────────────────────────────────────────────────────────────
 
+// v4.0: Wrapper that applies deterministic parsing to tool output (Layer 1+2)
 export function handleAttackTool(name: string, input: Record<string, unknown>): string {
+  const rawResult = _handleAttackToolRaw(name, input);
+
+  // Layer 1+2: Parse output and return summary (content/artifact split)
+  const target = (input.target as string) ?? (input.target_url as string) ?? '';
+  const parsed = parseToolOutput(name, rawResult, target, input as Record<string, unknown>);
+  if (parsed) {
+    // Agent sees the summary; structured data saved as artifact
+    const artifactNote = parsed.artifactPath ? `
+
+[Structured data: ${parsed.artifactPath}]` : '';
+    return parsed.summary + artifactNote;
+  }
+
+  // No parser for this tool -- return raw (with existing 32KB cap from run())
+  return rawResult;
+}
+
+function _handleAttackToolRaw(name: string, input: Record<string, unknown>): string {
   const timeout = (input.timeout_sec as number) ?? 120;
 
   // v3.7.0: Scope enforcement -- validate target before any attack tool executes

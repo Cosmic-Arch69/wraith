@@ -131,21 +131,20 @@ export class AttackPlanner {
       } catch { /* skip */ }
     }
 
-    // v3.1.0 C3: Query OpenMemory for cross-run context
+    // v4.0: Targeted OpenMemory queries (replaces v3.1.0 single generic query)
     let omContext = '';
     try {
       const om = new OpenMemoryClient();
-      omContext = await om.query(`wraith attack findings for ${config.target.domain}`);
-    } catch { omContext = 'OpenMemory unavailable.'; }
+      const targetIps = Object.keys(graphService.getGraphSnapshot().nodes);
+      omContext = await om.buildPlannerContext(config.target.domain, targetIps);
+    } catch { omContext = ''; }
 
     // BUG-44: Validate cross-run intel against current graph state
-    if (omContext && omContext !== 'OpenMemory unavailable.') {
+    if (omContext) {
       const graph = graphService.getGraphSnapshot();
-      // Check for stale access claims
       const accessClaims = omContext.match(/access[_\s]level[:\s]+(user|admin|system)/gi) ?? [];
       for (const claim of accessClaims) {
         const level = claim.match(/(user|admin|system)/i)?.[1]?.toLowerCase();
-        // If any node has access_level: none but cross-run claims higher, warn
         for (const node of Object.values(graph.nodes)) {
           if (node.access_level === 'none' && level && level !== 'none') {
             omContext = `[ADVISORY -- verify against current graph] ${omContext}`;
@@ -181,7 +180,8 @@ export class AttackPlanner {
       let plan: ActionPlan | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         // v3.9.0: Planner uses Opus with max extended thinking -- it's the brain
-        const result = await runAgent(prompt, 'planner', 'large', {}, 30, undefined, {
+        // v3.9.1: Cap turns to 10 (planner generates JSON, not tool calls)
+        const result = await runAgent(prompt, 'planner', 'large', {}, 10, undefined, {
           thinking: { type: 'adaptive' },
           thinkingLevel: 'max',
         });

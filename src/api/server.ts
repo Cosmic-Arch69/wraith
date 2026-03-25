@@ -320,5 +320,12 @@ export function startApiServer(
     state.agentsSpawned++;
   });
 
+  // v3.9.0: Shutdown endpoint -- allows Electron Stop button to kill externally-started engine
+  app.post('/api/shutdown', (_req, res) => {
+    console.log('[api] Shutdown requested via API');
+    res.json({ status: 'shutting_down' });
+    setTimeout(() => process.exit(0), 500);
+  });
+
   return server;
 }

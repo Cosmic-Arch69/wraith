@@ -29,6 +29,24 @@ export function listTemplates(): string[] {
 }
 
 // v3: Load a prompt and inject AgentProfile context_vars + agent metadata
+// v4.0: Mandatory structured findings section appended to every agent prompt
+// Forces agents to self-summarize findings, making evaluator extraction reliable
+const FINDINGS_SUMMARY_SECTION = `
+
+## MANDATORY: Structured Findings Output
+
+Before completing, you MUST call log_attack() for EVERY significant finding with structured details.
+For each finding, include in the details field:
+- PORTS: list discovered ports as "PORT/PROTO (SERVICE VERSION)" e.g. "445/tcp (smb 3.1.1)"
+- USERS: list discovered users as "DOMAIN\\\\username" e.g. "YASHNET\\\\administrator"
+- SHARES: list discovered shares as "\\\\\\\\IP\\\\SHARE (ACCESS)" e.g. "\\\\\\\\172.16.20.5\\\\SYSVOL (READ)"
+- CREDS: list credentials as "USER:PASS (scope)" or "USER:HASH (ntlm)"
+- VULNS: list vulnerabilities as "CVE-ID or template-id: description (severity)"
+- ACCESS: state achieved access level as "ACCESS: none|user|admin|system on IP"
+
+This structured format ensures findings survive to the next round's planner.
+`;
+
 export async function loadPromptWithProfile(
   templateName: string,
   profile: AgentProfile,
@@ -46,5 +64,10 @@ export async function loadPromptWithProfile(
     ...profile.context_vars,
   };
 
-  return loadPrompt(templateName, vars);
+  const prompt = await loadPrompt(templateName, vars);
+  // v4.0: Append structured findings requirement to all attack agent prompts
+  // Skip for planner, report, ontology (they don't call log_attack)
+  const skipTemplates = ['planner', 'report', 'report-react', 'ontology'];
+  if (skipTemplates.includes(templateName)) return prompt;
+  return prompt + FINDINGS_SUMMARY_SECTION;
 }

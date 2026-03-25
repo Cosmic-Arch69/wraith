@@ -88,7 +88,7 @@ export const AGENTS: Readonly<Partial<Record<AgentName, AgentDefinition>>> & Rec
     prerequisites: ['lateral'],
     promptTemplate: 'privesc',
     deliverableFilename: 'privesc_evidence.md',
-    modelTier: 'large',
+    modelTier: 'medium',
   },
 
   // Phase 6: Reporting (depends on everything)
@@ -152,7 +152,7 @@ export const AGENT_TEMPLATE_LIBRARY: Record<string, AgentTemplate> = {
   'kerberoast':  { promptFile: 'kerberoast',  defaultTier: 'medium', defaultTimeout: 1800, defaultTurnBudget: 225, requiresPlaywright: false },
   'bruteforce':  { promptFile: 'bruteforce',  defaultTier: 'medium', defaultTimeout: 1800, defaultTurnBudget: 180, requiresPlaywright: false },
   'lateral':     { promptFile: 'lateral',     defaultTier: 'medium', defaultTimeout: 2400, defaultTurnBudget: 300, requiresPlaywright: false },
-  'privesc':     { promptFile: 'privesc',     defaultTier: 'large',  defaultTimeout: 2700, defaultTurnBudget: 375, requiresPlaywright: false },
+  'privesc':     { promptFile: 'privesc',     defaultTier: 'medium', defaultTimeout: 2700, defaultTurnBudget: 375, requiresPlaywright: false },
   'report':      { promptFile: 'report',      defaultTier: 'small',  defaultTimeout: 1200, defaultTurnBudget: 150, requiresPlaywright: false },
   'nuclei':      { promptFile: 'nuclei',      defaultTier: 'small',  defaultTimeout: 900,  defaultTurnBudget: 75,  requiresPlaywright: false },
   'pivot':       { promptFile: 'pivot',       defaultTier: 'medium', defaultTimeout: 1800, defaultTurnBudget: 150, requiresPlaywright: false },

@@ -85,6 +85,12 @@ export class GraphBuilder {
           const svcName = port.service ?? port.protocol ?? 'unknown';
           services.push(`${svcName}:${port.port}`);
 
+          // v4.0: Create structured Port + Service nodes
+          graphService.addPort(ip, port.port, (port.protocol === 'udp' ? 'udp' : 'tcp'), port.state === 'filtered' ? 'filtered' : 'open');
+          if (svcName !== 'unknown') {
+            graphService.addService(ip, port.port, svcName, port.version);
+          }
+
           // Seed vectors based on discovered services
           this.seedVectorsFromPort(port.port, svcName, vectors);
         }
@@ -114,6 +120,11 @@ export class GraphBuilder {
           const serviceName = this.portToServiceName(port);
           const svc = `${serviceName}:${port}`;
           if (!services.includes(svc)) services.push(svc);
+          // v4.0: Create structured Port + Service nodes
+          graphService.addPort(ip, port);
+          if (serviceName !== 'unknown') {
+            graphService.addService(ip, port, serviceName);
+          }
           this.seedVectorsFromPort(port, serviceName, vectors);
         }
       }
@@ -185,6 +196,18 @@ export class GraphBuilder {
           graphService.addEdge(host.ip, dcIp, 'domain-member');
         }
       }
+    }
+
+    // v4.0: Create DomainInfo node from config + recon
+    const domainName = recon.domain ?? config.target.domain;
+    if (domainName) {
+      graphService.setDomainInfo({
+        id: domainName,
+        name: domainName,
+        dcIp: dcIp ?? '',
+        trustRelationships: [],
+        discovered_at: new Date().toISOString(),
+      });
     }
 
     // Add timeline entry

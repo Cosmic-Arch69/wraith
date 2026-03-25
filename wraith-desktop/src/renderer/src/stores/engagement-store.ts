@@ -88,10 +88,15 @@ const initialAttackStats: AttackStats = {
 
 function calculateStats(attacks: AttackResult[]): AttackStats {
   const total = attacks.length;
-  const success = attacks.filter((a) => a.status === "success").length;
-  const failure = attacks.filter((a) => a.status === "failure" || a.status === "failed").length;
-  const partial = attacks.filter((a) => a.status === "partial" || a.status === "blocked").length;
-  const successRate = total > 0 ? Math.round((success / total) * 100) : 0;
+  // Exclude "pending" (intent events) from rate calculation -- they haven't resolved yet
+  const resolved = attacks.filter((a) => {
+    const s = a.status as string;
+    return s !== "pending" && s !== "skipped";
+  });
+  const success = resolved.filter((a) => a.status === "success").length;
+  const failure = resolved.filter((a) => a.status === "failure" || a.status === "failed").length;
+  const partial = resolved.filter((a) => a.status === "partial" || a.status === "blocked").length;
+  const successRate = resolved.length > 0 ? Math.round((success / resolved.length) * 100) : 0;
   return { total, success, failure, partial, successRate };
 }
 

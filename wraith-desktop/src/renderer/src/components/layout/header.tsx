@@ -47,8 +47,19 @@ export function Header(): React.JSX.Element {
 
   const stateConfig = runStateConfig[runState] ?? runStateConfig.idle
 
-  const handleStop = (): void => {
-    window.wraithAPI.stop()
+  const handleStop = async (): Promise<void> => {
+    // Try IPC first (engine started via Electron)
+    try {
+      await window.wraithAPI.stop()
+    } catch { /* IPC not available */ }
+
+    // Also try API shutdown (engine started externally via tmux)
+    try {
+      await fetch('http://localhost:3001/api/shutdown', { method: 'POST' })
+    } catch { /* API not available */ }
+
+    // Update UI state regardless
+    usePipelineStore.getState().setRunState('idle')
   }
 
   return (

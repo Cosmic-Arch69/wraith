@@ -9,12 +9,20 @@ import type { SSEEvent } from './types.js';
 interface FrontendGraphNode {
   id: string;
   label: string;
-  type: string;
+  type: string;        // 'host' | 'port' | 'service' | 'vulnerability' | 'cve' | 'finding' | 'mitre' | 'user' | 'share' | 'domain'
   ip: string;
   os?: string;
   accessLevel: string;
   services: string[];
   tags: string[];
+  // v4.0: Rich fields (previously dropped)
+  status?: string;
+  vectorsOpen?: string[];
+  vectorsBlocked?: string[];
+  soarStatus?: string;
+  pivotFrom?: string;
+  // v4.0: Type-specific properties
+  properties?: Record<string, unknown>;
 }
 
 interface FrontendGraphEdge {
@@ -61,8 +69,75 @@ export function normalizeGraphData(raw: unknown): FrontendGraphData | null {
         accessLevel: str(n.access_level) || 'none',
         services: toStringArray(n.services),
         tags: toStringArray(n.notes) || [],
+        // v4.0: Pass through fields previously dropped
+        status: str(n.status),
+        vectorsOpen: toStringArray(n.vectors_open),
+        vectorsBlocked: toStringArray(n.vectors_blocked),
+        soarStatus: str(n.soar_status),
+        pivotFrom: str(n.pivot_from),
       })
     );
+  }
+
+  // v4.0: Emit typed nodes from rich collections
+  if (r.vulnerabilities && typeof r.vulnerabilities === 'object') {
+    for (const v of Object.values(r.vulnerabilities as Record<string, Record<string, unknown>>)) {
+      nodes.push({
+        id: str(v.id) || '',
+        label: str(v.name) || str(v.templateId) || 'vuln',
+        type: 'vulnerability',
+        ip: str(v.hostIp) || '',
+        accessLevel: '',
+        services: [],
+        tags: toStringArray(v.tags),
+        properties: { severity: v.severity, cvssScore: v.cvssScore, cveIds: v.cveIds, templateId: v.templateId, evidence: v.evidence, source: v.source },
+      });
+    }
+  }
+
+  if (r.findings && typeof r.findings === 'object') {
+    for (const f of Object.values(r.findings as Record<string, Record<string, unknown>>)) {
+      nodes.push({
+        id: str(f.id) || '',
+        label: str(f.title) || 'finding',
+        type: 'finding',
+        ip: str(f.hostIp) || '',
+        accessLevel: '',
+        services: [],
+        tags: [],
+        properties: { severity: f.severity, technique: f.technique, techniqueName: f.techniqueName, tool: f.tool, round: f.round, evidence: f.evidence },
+      });
+    }
+  }
+
+  if (r.mitre && typeof r.mitre === 'object') {
+    for (const m of Object.values(r.mitre as Record<string, Record<string, unknown>>)) {
+      nodes.push({
+        id: str(m.id) || '',
+        label: `${str(m.id)} ${str(m.name) || ''}`.trim(),
+        type: 'mitre',
+        ip: '',
+        accessLevel: '',
+        services: [],
+        tags: [],
+        properties: { tactic: m.tactic, attemptCount: m.attemptCount, successCount: m.successCount, lastUsed: m.lastUsed },
+      });
+    }
+  }
+
+  if (r.cves && typeof r.cves === 'object') {
+    for (const c of Object.values(r.cves as Record<string, Record<string, unknown>>)) {
+      nodes.push({
+        id: str(c.id) || '',
+        label: str(c.id) || 'CVE',
+        type: 'cve',
+        ip: '',
+        accessLevel: '',
+        services: [],
+        tags: [],
+        properties: { severity: c.severity, cvssScore: c.cvssScore, description: c.description },
+      });
+    }
   }
 
   // Normalize edges: pipeline uses from/to/via, frontend expects source/target
@@ -240,20 +315,42 @@ interface FrontendEngagementStatus {
   startTime?: string;
   target?: string;
   domain?: string;
+  agentsSpawned?: number;
 }
+
+// Map engine state names to frontend phase names
+const PHASE_MAP: Record<string, string> = {
+  'RECON': 'recon',
+  'ATTACK_LOOP': 'attack',
+  'REPORTING': 'reporting',
+  'COMPLETE': 'complete',
+  'IDLE': 'idle',
+  'ERROR': 'error',
+  // Also handle lowercase/mixed
+  'recon': 'recon',
+  'attack_loop': 'attack',
+  'attack': 'attack',
+  'reporting': 'reporting',
+  'complete': 'complete',
+  'idle': 'idle',
+};
 
 export function normalizeEngagementStatus(raw: unknown): FrontendEngagementStatus | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Record<string, unknown>;
 
+  const rawPhase = str(s.phase) || str(s.state) || 'idle';
+  const phase = PHASE_MAP[rawPhase] || rawPhase.toLowerCase();
+
   return {
     engagementId: str(s.engagementId) || str(s.engagement_id),
-    phase: str(s.phase) || str(s.state) || 'idle',
+    phase,
     currentRound: num(s.currentRound) ?? num(s.current_round),
     maxRounds: num(s.maxRounds) ?? num(s.max_rounds),
     startTime: str(s.startTime) || str(s.start_time) || str(s.startedAt) || str(s.started_at),
     target: str(s.target),
     domain: str(s.domain),
+    agentsSpawned: num(s.agentsSpawned) ?? num(s.agents_spawned),
   };
 }
 

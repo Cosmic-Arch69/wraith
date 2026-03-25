@@ -197,7 +197,15 @@ async function spawnAgent(
   const context = buildAgentContext(profile, logDir, attackGraph);
   // v3.7.0: Config-driven authorization header (replaces hardcoded LAB_AUTHORIZATION)
   const authHeader = buildAuthorizationHeader(config);
-  const fullPrompt = [authHeader, context, prompt].filter(Boolean).join('\n');
+
+  // v4.0: Inject OpenMemory cross-run intel into agent context
+  let omAgentContext = '';
+  try {
+    const omAgent = new OpenMemoryClient();
+    omAgentContext = await omAgent.buildAgentContext(profile.target_ip, profile.technique);
+  } catch { /* non-critical */ }
+
+  const fullPrompt = [authHeader, context, omAgentContext, prompt].filter(Boolean).join('\n');
 
   // Setup MCP servers (v3.1.0 C1: add OpenMemory)
   const mcpServers: Record<string, unknown> = {
@@ -239,13 +247,18 @@ async function spawnAgent(
     console.log(`  [model-cap] ${agentId}: ${profile.model_tier} -> ${cappedTier}`);
   }
 
+  // v3.9.1: Haiku agents skip thinking (simple tasks, speed matters)
+  const thinkingOpts = cappedTier === 'small'
+    ? undefined
+    : { thinking: { type: 'adaptive' as const }, thinkingLevel: 'medium' as const };
+
   const handle = startAgent(
     fullPrompt,
     agentId,
     cappedTier,
     mcpServers,
     profile.turn_budget,
-    { thinking: { type: 'adaptive' }, thinkingLevel: 'medium' },
+    thinkingOpts,
   );
 
   const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -386,31 +399,36 @@ async function spawnAgent(
     evidenceFiles.push(agentOutputFile);
   }
 
-  // v3.6.0 BUG-NEW-3: If output is null, synthesize from attacks.jsonl
-  let outputText = result.result;
-  if (!outputText || outputText === '(no output)') {
+  // v3.9.1: Read attacks.jsonl once for all downstream checks (output synth, refusal, action cross-ref)
+  let attackLogLines: string[] = [];
+  {
     const attackLog = join(logDir, 'attacks.jsonl');
     if (existsSync(attackLog)) {
       try {
-        const allLines = readFileSync(attackLog, 'utf-8').trim().split('\n');
-        const agentLines = allLines.filter(l => {
+        attackLogLines = readFileSync(attackLog, 'utf-8').trim().split('\n').filter(Boolean);
+      } catch { /* skip */ }
+    }
+  }
+
+  // v3.6.0 BUG-NEW-3: If output is null, synthesize from attacks.jsonl
+  let outputText = result.result;
+  if (!outputText || outputText === '(no output)') {
+    const agentLines = attackLogLines.filter(l => {
+      try {
+        const ev = JSON.parse(l);
+        return String(ev.phase ?? '').includes(profile.prompt_template) ||
+               String(ev.details ?? '').includes(profile.prompt_template);
+      } catch { return false; }
+    });
+    if (agentLines.length > 0) {
+      outputText = `[Synthesized from ${agentLines.length} attack log entries]\n` +
+        agentLines.slice(-10).map(l => {
           try {
             const ev = JSON.parse(l);
-            return String(ev.phase ?? '').includes(profile.prompt_template) ||
-                   String(ev.details ?? '').includes(profile.prompt_template);
-          } catch { return false; }
-        });
-        if (agentLines.length > 0) {
-          outputText = `[Synthesized from ${agentLines.length} attack log entries]\n` +
-            agentLines.slice(-10).map(l => {
-              try {
-                const ev = JSON.parse(l);
-                return `${ev.technique}: ${ev.result} -- ${String(ev.details ?? '').substring(0, 100)}`;
-              } catch { return l; }
-            }).join('\n');
-          console.log(`  [output-synth] ${agentId}: synthesized output from ${agentLines.length} attack log entries`);
-        }
-      } catch { /* skip */ }
+            return `${ev.technique}: ${ev.result} -- ${String(ev.details ?? '').substring(0, 100)}`;
+          } catch { return l; }
+        }).join('\n');
+      console.log(`  [output-synth] ${agentId}: synthesized output from ${agentLines.length} attack log entries`);
     }
   }
 
@@ -468,21 +486,15 @@ async function spawnAgent(
   // Pattern: <= 10 turns + no attacks logged by THIS agent = refusal
   // Removed time guard (28s was slipping through the 30s threshold)
   if (!refused && (result.turns ?? 0) <= 10 && evidenceFiles.length === 0) {
-    const attackLog = join(logDir, 'attacks.jsonl');
     let agentAttacks = 0;
-    if (existsSync(attackLog)) {
+    for (const line of attackLogLines) {
       try {
-        const lines = readFileSync(attackLog, 'utf-8').trim().split('\n');
-        for (const line of lines) {
-          try {
-            const event = JSON.parse(line);
-            // v3.9.0: Match by agentId field (exact) or fallback to template name
-            if (event.agentId === agentId ||
-                String(event.phase ?? '').includes(profile.prompt_template) &&
-                String(event.details ?? '').toLowerCase().includes(profile.target_ip)) {
-              agentAttacks++;
-            }
-          } catch { /* skip */ }
+        const event = JSON.parse(line);
+        // v3.9.0: Match by agentId field (exact) or fallback to template name
+        if (event.agentId === agentId ||
+            String(event.phase ?? '').includes(profile.prompt_template) &&
+            String(event.details ?? '').toLowerCase().includes(profile.target_ip)) {
+          agentAttacks++;
         }
       } catch { /* skip */ }
     }
@@ -494,24 +506,16 @@ async function spawnAgent(
 
   // v3.6.0 BUG-NEW-2: Cross-reference attacks.jsonl for actual action before declaring evidence
   let hasActions = false;
-  {
-    const attackLog = join(logDir, 'attacks.jsonl');
-    if (existsSync(attackLog)) {
-      try {
-        const lines = readFileSync(attackLog, 'utf-8').trim().split('\n');
-        for (const line of lines) {
-          try {
-            const event = JSON.parse(line);
-            if ((String(event.phase ?? '') === profile.prompt_template ||
-                 String(event.details ?? '').toLowerCase().includes(profile.prompt_template)) &&
-                event.result !== 'skipped') {
-              hasActions = true;
-              break;
-            }
-          } catch { /* skip */ }
-        }
-      } catch { /* skip */ }
-    }
+  for (const line of attackLogLines) {
+    try {
+      const event = JSON.parse(line);
+      if ((String(event.phase ?? '') === profile.prompt_template ||
+           String(event.details ?? '').toLowerCase().includes(profile.prompt_template)) &&
+          event.result !== 'skipped') {
+        hasActions = true;
+        break;
+      }
+    } catch { /* skip */ }
   }
 
   // v3.7.0 BUG-14: Parse result_summary for success keywords (catches auth-attack false negatives)
@@ -567,12 +571,12 @@ export async function runPipeline(configPath: string, skipPreflight: boolean = f
     max_concurrent_agents: 5,
   };
 
-  console.log(`\n  Wraith v3.8.0 -- Adaptive Pipeline`);
+  console.log(`\n  Wraith v4.0.0 -- Adaptive Pipeline`);
 
   // v3.8.0: Start Console API server
   const apiPort = parseInt(process.env.WRAITH_API_PORT ?? '3001', 10);
   const pipelineState: PipelineState = {
-    version: '3.8.0',
+    version: '4.0.0',
     phase: 'initializing',
     currentRound: 0,
     maxRounds: planning.max_rounds,
@@ -612,13 +616,15 @@ export async function runPipeline(configPath: string, skipPreflight: boolean = f
   );
 
   // Seed credential store
+  // v3.9.1: Include DC in hosts_valid so config creds pass the verified-source check
   if (config.target.credentials.domain_user && config.target.credentials.domain_pass) {
+    const seedHosts = config.target.dc ? [config.target.dc] : config.target.hosts.slice(0, 1).map(h => h.ip);
     credStore.add({
       username: config.target.credentials.domain_user,
       password: config.target.credentials.domain_pass,
       source: 'config',
       scope: 'domain',
-      hosts_valid: [],
+      hosts_valid: seedHosts,
       hosts_failed: [],
       protocol_valid: [],
       protocol_failed: [],
@@ -869,14 +875,42 @@ export async function runPipeline(configPath: string, skipPreflight: boolean = f
         // BUG-49: Harvest credentials immediately so next agents in batch can use them
         evaluator.harvestCredentials(logDir);
 
-        // v3.1.0 C2: Store facts to OpenMemory (fire-and-forget)
-        omClient.store(
-          `[Round ${round}] ${agentResult.agent_id}: ${agentResult.success ? 'SUCCESS' : 'FAILED'} -- ${agentResult.result_summary.substring(0, 200)}`,
-          ['wraith', `run-${Date.now()}`, agentResult.agent_id.split('-')[0]],
-          delta.access_levels_changed.map(c => ({
-            subject: c.ip, predicate: 'access_level', object: c.to,
-          })),
-        ).catch(() => { /* non-critical */ });
+        // v4.0: Rich OpenMemory storage (replaces v3.1.0 dumb logging)
+        {
+          const template = profile.prompt_template;
+          const targetIp = profile.target_ip;
+          const technique = profile.technique;
+          const techniqueName = profile.technique_name;
+          const domain = config.target.domain;
+
+          if (agentResult.success) {
+            omClient.storeSuccess(
+              agentResult.agent_id, targetIp, technique, techniqueName,
+              domain, agentResult.result_summary.substring(0, 800), round,
+            ).catch(() => {});
+          } else {
+            omClient.storeFailure(
+              agentResult.agent_id, targetIp, technique, techniqueName,
+              domain, agentResult.result_summary.substring(0, 400), round,
+            ).catch(() => {});
+          }
+
+          // Store credential facts
+          if (agentResult.credentials_found > 0) {
+            omClient.storeCredential(
+              `${template}-agent`, 'domain', template, targetIp, domain,
+            ).catch(() => {});
+          }
+
+          // Store access level changes as facts
+          for (const change of delta.access_levels_changed) {
+            omClient.store(
+              `[ACCESS] ${change.ip} escalated from ${change.from} to ${change.to} via ${techniqueName}`,
+              ['wraith', 'access-change', domain, change.ip, technique],
+              [{ subject: change.ip, predicate: 'access_level', object: change.to }],
+            ).catch(() => {});
+          }
+        }
 
         // Merge deltas
         roundDelta.nodes_added.push(...delta.nodes_added);
@@ -967,7 +1001,24 @@ export async function runPipeline(configPath: string, skipPreflight: boolean = f
   const totalFailed = history.reduce((s, r) => s + r.agent_results.filter(a => !a.success).length, 0);
 
   eventBus.emit('pipeline:complete', { rounds: history.length, agentsSpawned, totalSucceeded, totalFailed });
-  console.log(`\n  Wraith v3 complete.`);
+
+  // v4.0: Store run summary to OpenMemory for cross-run learning
+  {
+    const graph = attackGraph.getGraphSnapshot();
+    const compromised = Object.values(graph.nodes).filter(n => n.access_level !== 'none').map(n => n.ip);
+    const techniques = Object.keys(graph.mitre ?? {});
+    omClient.storeRunSummary(
+      `RUN-${Date.now()}`, config.target.domain,
+      history.length, agentsSpawned, totalSucceeded,
+      Object.keys(graph.findings ?? {}).length,
+      compromised, techniques,
+    ).catch(() => {});
+  }
+
+  // Flush graph to disk before exit
+  attackGraph.flush();
+
+  console.log(`\n  Wraith v4.0 complete.`);
   console.log(`  Rounds: ${history.length} | Agents: ${agentsSpawned} (${totalSucceeded} succeeded, ${totalFailed} failed)`);
   console.log(`  Report: ${logDir}/pentest_report.md\n`);
 }

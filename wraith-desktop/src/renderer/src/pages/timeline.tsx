@@ -349,40 +349,97 @@ function LiveAttackTimeline() {
     return (
       <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
         <Clock className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
-        <p>Waiting for attacks... {status?.phase === 'attack' ? 'Round 1 in progress.' : ''}</p>
+        <p>Waiting for attacks... {status?.phase === 'attack' ? 'Round in progress.' : ''}</p>
       </div>
     );
   }
 
+  // Show ALL attacks in timeline -- this is the complete record
+  const roundMap = new Map<number, typeof attacks>();
+  for (const a of attacks) {
+    const rid = a.roundId ?? 0;
+    if (!roundMap.has(rid)) roundMap.set(rid, []);
+    roundMap.get(rid)!.push(a);
+  }
+  // Sort rounds descending (latest first)
+  const roundGroups = Array.from(roundMap.entries()).sort(([a], [b]) => b - a);
+
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between px-1 mb-2">
-        <p className="stat-label">Live Attacks (Round in progress)</p>
-        <span className="text-[10px] text-muted-foreground tabular-nums">{attacks.length} events</span>
-      </div>
-      {attacks.map((a, i) => {
-        const statusColor = (a.status as string) === 'success' ? 'text-emerald-400'
-          : (a.status as string) === 'failed' || a.status === 'failure' ? 'text-red-400'
-          : (a.status as string) === 'blocked' ? 'text-amber-400'
-          : 'text-zinc-500';
-        const rowBg = (a.status as string) === 'success' ? 'bg-emerald-950/15'
-          : (a.status as string) === 'blocked' ? 'bg-red-950/15'
-          : '';
+    <div className="space-y-4">
+      {roundGroups.map(([roundId, roundAttacks]) => {
+        const success = roundAttacks.filter(a => (a.status as string) === 'success').length;
+        const failed = roundAttacks.filter(a => (a.status as string) === 'failed' || a.status === 'failure').length;
+        const blocked = roundAttacks.filter(a => (a.status as string) === 'blocked').length;
+        const targets = [...new Set(roundAttacks.map(a => a.target))];
+
         return (
-          <div key={a.id || i} className={cn("flex items-center gap-3 px-3 py-1.5 border-b border-border/20 text-[11px]", rowBg)}>
-            <span className="text-zinc-600 tabular-nums shrink-0">
-              {new Date(a.timestamp).toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-            </span>
-            <span className={cn("font-semibold uppercase w-[70px] shrink-0", statusColor)}>
-              {(a.status as string) || 'pending'}
-            </span>
-            <span className="text-zinc-300 font-mono">{a.tool || '?'}</span>
-            <span className="text-zinc-500">on</span>
-            <span className="text-zinc-300 font-mono">{a.target}</span>
-            {a.mitreId && <span className="text-zinc-600 ml-auto">({a.mitreId})</span>}
-          </div>
+          <RoundGroup key={roundId} roundId={roundId} attacks={roundAttacks} success={success} failed={failed} blocked={blocked} targets={targets} />
         );
       })}
+    </div>
+  );
+}
+
+function RoundGroup({ roundId, attacks, success, failed, blocked, targets }: {
+  roundId: number;
+  attacks: Array<import("@/lib/types").AttackResult>;
+  success: number;
+  failed: number;
+  blocked: number;
+  targets: string[];
+}) {
+  const [open, setOpen] = useState(true);
+  const total = attacks.length;
+
+  return (
+    <div className="border border-border rounded-sm overflow-hidden">
+      {/* Round header */}
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="w-full flex items-center gap-3 px-3 py-2 bg-card/50 hover:bg-card/80 transition-colors text-left"
+      >
+        {open ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Round {roundId}
+        </span>
+        <span className="text-[10px] text-zinc-600">{total} attacks</span>
+        <div className="flex items-center gap-2 ml-2">
+          {success > 0 && <span className="text-[10px] text-emerald-400 font-semibold">{success} success</span>}
+          {failed > 0 && <span className="text-[10px] text-red-400 font-semibold">{failed} failed</span>}
+          {blocked > 0 && <span className="text-[10px] text-amber-400 font-semibold">{blocked} blocked</span>}
+        </div>
+        <span className="ml-auto text-[10px] text-zinc-600 font-mono">{targets.join(', ')}</span>
+      </button>
+
+      {/* Attack rows */}
+      {open && (
+        <div>
+          {attacks.map((a, i) => {
+            const statusColor = (a.status as string) === 'success' ? 'text-emerald-400'
+              : (a.status as string) === 'failed' || a.status === 'failure' ? 'text-red-400'
+              : (a.status as string) === 'blocked' ? 'text-amber-400'
+              : 'text-zinc-500';
+            const rowBg = (a.status as string) === 'success' ? 'bg-emerald-950/10'
+              : (a.status as string) === 'blocked' ? 'bg-red-950/10'
+              : '';
+            return (
+              <div key={a.id || i} className={cn("flex items-center gap-3 px-3 py-1 border-t border-border/20 text-[11px]", rowBg)}>
+                <span className="text-zinc-700 tabular-nums shrink-0 w-[60px]">
+                  {new Date(a.timestamp).toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                </span>
+                <span className={cn("font-semibold uppercase w-[65px] shrink-0 text-[10px]", statusColor)}>
+                  {(a.status as string) || 'pending'}
+                </span>
+                <span className="text-zinc-300 font-mono truncate flex-1">{a.tool || '?'}</span>
+                <span className="text-zinc-500 shrink-0">on</span>
+                <span className="text-zinc-400 font-mono shrink-0">{a.target}</span>
+                {a.mitreId && <span className="text-zinc-600 shrink-0">({a.mitreId})</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

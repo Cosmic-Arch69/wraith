@@ -12,6 +12,7 @@ import {
 import type {
   AgentRoundResult,
   AttackGraph,
+  FindingSeverity,
   GraphDelta,
 } from '../types/index.js';
 
@@ -70,7 +71,9 @@ export class Evaluator {
 
     // 4. Update graph with agent result
     const graphSnapshot = graph.getGraphSnapshot();
-    const targetNode = graphSnapshot.nodes[result.agent_id.split('-').pop() ?? ''];
+    // v3.9.1: Extract IP from agent_id via regex (handles -ont suffix from ontology agents)
+    const ipMatch = result.agent_id.match(/(\d+\.\d+\.\d+\.\d+)/);
+    const targetNode = ipMatch ? graphSnapshot.nodes[ipMatch[1]] : undefined;
     if (targetNode) {
       delta.nodes_updated.push(targetNode.ip);
     }
@@ -169,10 +172,33 @@ export class Evaluator {
     const isNew = graph.initNode(ip, ip);
     if (isNew) delta.nodes_added.push(ip);
 
+    // v4.0: Track MITRE technique usage on every attack
+    if (attack.technique && attack.technique !== 'T0000') {
+      graph.recordMitreUse(attack.technique, attack.result === 'success');
+    }
+
     switch (attack.result) {
       case 'success':
         graph.updateNode(ip, { status: 'up' });
         delta.nodes_updated.push(ip);
+
+        // v4.0: Create Finding node for every successful attack
+        if (attack.details && attack.technique) {
+          const findingId = `finding-${attack.technique}-${ip}-${Date.now()}`;
+          graph.addFinding({
+            id: findingId,
+            hostIp: ip,
+            title: `${attack.techniqueName} on ${ip}`,
+            severity: this.techniqueSeverity(attack.technique),
+            technique: attack.technique,
+            techniqueName: attack.techniqueName,
+            evidence: attack.details.substring(0, 500),
+            tool: attack.tool ?? 'unknown',
+            agentId: (attack as unknown as Record<string, unknown>).agentId as string ?? 'unknown',
+            round: (attack as unknown as Record<string, unknown>).roundId as number ?? 0,
+          });
+        }
+
         // v3.9.0: Extract discovered services from successful scan results
         if (attack.details && (attack.technique === 'T1046' || attack.tool?.includes('nmap'))) {
           const portMatches = attack.details.match(/(\d+)\/tcp\s+\(([^)]+)\)/g) ??
@@ -184,6 +210,51 @@ export class Evaluator {
           }).filter(Boolean) as string[];
           if (services.length > 0) {
             graph.updateNode(ip, { services });
+            // v4.0: Create structured Port + Service nodes from nmap output
+            for (const svcStr of services) {
+              const [svcName, portStr] = svcStr.includes(':') ? svcStr.split(':') : ['unknown', svcStr];
+              const portNum = parseInt(portStr, 10);
+              if (portNum > 0) {
+                graph.addPort(ip, portNum);
+                if (svcName !== 'tcp' && svcName !== 'unknown') {
+                  graph.addService(ip, portNum, svcName);
+                }
+              }
+            }
+          }
+        }
+
+        // v4.0: Parse structured findings format (PORTS:, VULNS:, etc.)
+        this.parseStructuredFindings(attack.details, ip, graph);
+
+        // v4.0: Extract AD users from attack output (DOMAIN\username patterns)
+        if (attack.details) {
+          const userMatches = attack.details.match(/([A-Z][A-Z0-9.-]+)\\([a-zA-Z0-9._-]+)/g) ?? [];
+          for (const match of [...new Set(userMatches)]) {
+            const parts = match.split('\\');
+            if (parts.length === 2 && parts[0].length > 1 && parts[1].length > 1) {
+              const [domain, username] = parts;
+              graph.addUserAccount({
+                id: match,
+                username,
+                domain,
+                groups: [],
+              });
+            }
+          }
+
+          // v4.0: Extract SMB shares (\\ip\sharename patterns)
+          const shareMatches = attack.details.match(/\\\\[\d.]+\\([A-Za-z0-9$_-]+)/g) ?? [];
+          for (const shareMatch of [...new Set(shareMatches)]) {
+            const shareName = shareMatch.split('\\').pop() ?? '';
+            if (shareName && shareName !== 'IPC$') {
+              graph.addShare({
+                id: shareMatch,
+                hostIp: ip,
+                name: shareName,
+                accessLevel: 'unknown',
+              });
+            }
           }
         }
         // v3.9.0: Hostname discovery -- in external mode, don't rename the WAN node.
@@ -432,6 +503,84 @@ export class Evaluator {
         }
       } catch { /* skip malformed */ }
     }
+  }
+
+  // v4.0: Parse structured findings from agent output (PORTS:, VULNS:, etc.)
+  // Agents are prompted to include these prefixed sections in log_attack details
+  private parseStructuredFindings(details: string, hostIp: string, graph: AttackGraphService): void {
+    if (!details) return;
+
+    // PORTS: 445/tcp (smb 3.1.1), 80/tcp (http Apache 2.4.49)
+    const portsMatch = details.match(/PORTS?:\s*([^\n]+)/i);
+    if (portsMatch) {
+      const portEntries = portsMatch[1].split(',').map(s => s.trim());
+      for (const entry of portEntries) {
+        const m = entry.match(/(\d+)\/(tcp|udp)\s*(?:\(([^)]+)\))?/);
+        if (m) {
+          const port = parseInt(m[1], 10);
+          const proto = m[2] as 'tcp' | 'udp';
+          graph.addPort(hostIp, port, proto);
+          if (m[3]) {
+            const parts = m[3].trim().split(/\s+/);
+            const svcName = parts[0];
+            const version = parts.slice(1).join(' ') || undefined;
+            graph.addService(hostIp, port, svcName, version);
+          }
+        }
+      }
+    }
+
+    // VULNS: CVE-2024-4577: PHP CGI argument injection (critical)
+    const vulnsMatch = details.match(/VULNS?:\s*([^\n]+)/i);
+    if (vulnsMatch) {
+      const vulnEntries = vulnsMatch[1].split(',').map(s => s.trim());
+      for (const entry of vulnEntries) {
+        const cveMatch = entry.match(/(CVE-\d{4}-\d+)/i);
+        const sevMatch = entry.match(/\((critical|high|medium|low|info)\)/i);
+        const name = entry.replace(/\(.*?\)/g, '').replace(/(CVE-\d{4}-\d+):?\s*/, '').trim();
+        if (cveMatch || name) {
+          const vulnId = `eval-${hostIp}-${cveMatch?.[1] || name.substring(0, 20)}-${Date.now()}`;
+          graph.addVulnerability({
+            id: vulnId,
+            hostIp,
+            templateId: cveMatch?.[1] || 'manual',
+            name: name || cveMatch?.[1] || 'unknown',
+            severity: (sevMatch?.[1]?.toLowerCase() as 'critical' | 'high' | 'medium' | 'low' | 'info') ?? 'medium',
+            cveIds: cveMatch ? [cveMatch[1]] : [],
+            tags: ['agent-reported'],
+            source: 'evaluator',
+          });
+        }
+      }
+    }
+
+    // ACCESS: system on 172.16.20.5 (already handled by existing access_level logic, but reinforce)
+    const accessMatch = details.match(/ACCESS:\s*(none|user|admin|system)\s+on\s+(\d+\.\d+\.\d+\.\d+)/i);
+    if (accessMatch) {
+      const level = accessMatch[1].toLowerCase() as 'none' | 'user' | 'admin' | 'system';
+      const targetIp = accessMatch[2];
+      const node = graph.queryNode(targetIp);
+      if (node) {
+        graph.updateNode(targetIp, { access_level: level });
+      }
+    }
+  }
+
+  // v4.0: Map MITRE technique to finding severity
+  private techniqueSeverity(technique: string): FindingSeverity {
+    // Credential dumping, privesc, exploitation = Critical
+    if (technique.startsWith('T1003') || technique === 'T1068') return 'Critical';
+    // Lateral movement, forced auth = High
+    if (technique.startsWith('T1021') || technique === 'T1187') return 'High';
+    // Brute force, kerberoast = High
+    if (technique.startsWith('T1110') || technique.startsWith('T1558')) return 'High';
+    // Initial access, exploitation = High
+    if (technique === 'T1190') return 'High';
+    // Command execution = Medium
+    if (technique.startsWith('T1059')) return 'Medium';
+    // Discovery = Low
+    if (technique === 'T1046') return 'Low';
+    return 'Medium';
   }
 
   private techniqueToVector(technique: string): string | null {

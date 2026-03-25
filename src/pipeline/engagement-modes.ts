@@ -11,7 +11,7 @@ export function hasPivotedPastFirewall(graph: AttackGraph): boolean {
 
   // Check edges: if WAN IP connects to any non-WAN IP, pivot achieved
   for (const edge of graph.edges) {
-    if (edge.from === wanIp && edge.to !== wanIp) return true;
+    if (edge.source === wanIp && edge.target !== wanIp) return true;
   }
 
   // Also check pivot_points

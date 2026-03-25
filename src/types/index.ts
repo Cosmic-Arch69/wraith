@@ -104,20 +104,182 @@ export interface AttackGraphNode {
   soar_status?: 'clear' | 'blocked';  // v3.7.0 BUG-22: separate from operational status
 }
 
+// ============================================================================
+// v4.0: Rich Property Graph -- typed node collections (adapted from RedAmon)
+// ============================================================================
+
+// Structured Port (was flattened as "smb:445" in services[])
+export interface PortNode {
+  id: string;                   // "{ip}:{port}/{proto}"
+  hostIp: string;
+  number: number;
+  protocol: 'tcp' | 'udp';
+  state: 'open' | 'filtered' | 'closed';
+  discovered_at: string;
+}
+
+// Structured Service (was flattened as "smb:445" string)
+export interface ServiceNode {
+  id: string;                   // "{ip}:{port}:{name}"
+  portId: string;
+  hostIp: string;
+  name: string;                 // "smb", "http", "winrm", "kerberos"
+  version?: string;
+  product?: string;
+  discovered_at: string;
+}
+
+// Vulnerability finding (nuclei, nmap NSE, evaluator)
+export interface VulnerabilityNode {
+  id: string;                   // "{template}-{ip}-{port}"
+  hostIp: string;
+  portId?: string;
+  templateId: string;
+  name: string;
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  description?: string;
+  cveIds: string[];
+  cvssScore?: number;
+  matchedAt?: string;
+  evidence?: string;
+  tags: string[];
+  source: 'nuclei' | 'nmap-nse' | 'manual' | 'evaluator';
+  discovered_at: string;
+}
+
+// CVE reference (global, deduped across hosts)
+export interface CVENode {
+  id: string;                   // "CVE-YYYY-NNNNN"
+  severity?: string;
+  cvssScore?: number;
+  description?: string;
+  references: string[];
+  cweIds: string[];
+}
+
+// MITRE ATT&CK technique usage stats
+export interface MitreAttackNode {
+  id: string;                   // "T1558.003"
+  name: string;
+  tactic?: string;              // "credential-access", "lateral-movement", etc.
+  attemptCount: number;
+  successCount: number;
+  lastUsed?: string;
+}
+
+// Structured finding from attack results
+export interface FindingNode {
+  id: string;
+  hostIp: string;
+  title: string;
+  severity: FindingSeverity;
+  technique: string;
+  techniqueName: string;
+  evidence: string;
+  tool: string;
+  agentId: string;
+  round: number;
+  remediation?: string;
+  discovered_at: string;
+}
+
+// AD domain metadata
+export interface DomainInfoNode {
+  id: string;                   // domain FQDN
+  name: string;
+  dcIp: string;
+  functionalLevel?: string;
+  trustRelationships: string[];
+  discovered_at: string;
+}
+
+// Discovered AD user accounts
+export interface UserAccountNode {
+  id: string;                   // "DOMAIN\\username"
+  username: string;
+  domain: string;
+  spnSet?: boolean;             // kerberoastable
+  adminCount?: boolean;
+  enabled?: boolean;
+  lastLogon?: string;
+  groups: string[];
+  discovered_at: string;
+}
+
+// SMB shares
+export interface ShareNode {
+  id: string;                   // "\\\\ip\\sharename"
+  hostIp: string;
+  name: string;
+  accessLevel: 'read' | 'write' | 'none' | 'unknown';
+  permissions?: string;
+  interesting_files?: string[];
+  discovered_at: string;
+}
+
+// Typed edge (replaces flat {from, to, via})
+export type EdgeType =
+  | 'HAS_PORT' | 'RUNS_SERVICE' | 'HAS_VULN' | 'REFERENCES_CVE'
+  | 'USES_TECHNIQUE' | 'HAS_CRED' | 'HAS_FINDING' | 'HAS_USER'
+  | 'HAS_SHARE' | 'DOMAIN_MEMBER' | 'PIVOT_TO' | 'DISCOVERED_VIA'
+  | 'TRUST' | 'LATERAL_MOVE' | 'PORT_FORWARD';
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  type: EdgeType;
+  label: string;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+// MITRE technique-to-tactic mapping
+export const MITRE_TACTIC_MAP: Record<string, string> = {
+  'T1021': 'lateral-movement', 'T1021.001': 'lateral-movement', 'T1021.002': 'lateral-movement',
+  'T1021.003': 'lateral-movement', 'T1021.004': 'lateral-movement', 'T1021.006': 'lateral-movement',
+  'T1003': 'credential-access', 'T1003.001': 'credential-access', 'T1003.002': 'credential-access',
+  'T1003.003': 'credential-access', 'T1003.006': 'credential-access',
+  'T1046': 'discovery',
+  'T1059': 'execution', 'T1059.001': 'execution', 'T1059.003': 'execution', 'T1059.004': 'execution',
+  'T1068': 'privilege-escalation',
+  'T1078': 'initial-access',
+  'T1110': 'credential-access', 'T1110.001': 'credential-access', 'T1110.002': 'credential-access',
+  'T1187': 'credential-access',
+  'T1190': 'initial-access',
+  'T1557': 'credential-access',
+  'T1558': 'credential-access', 'T1558.003': 'credential-access', 'T1558.004': 'credential-access',
+  'T1572': 'command-and-control',
+  'T1574': 'persistence',
+};
+
 // v2.1: Live attack graph shared across all agents
+// v4.0: Expanded with typed node collections
 export interface AttackGraph {
   engagement_type: EngagementType;
   wan_ip?: string;
-  nodes: Record<string, AttackGraphNode>;   // keyed by IP
-  edges: Array<{ from: string; to: string; via: string }>;
-  pivot_points: string[];                   // IPs with internal access post-pivot
-  soar_blocked_ips: string[];               // IPs SOAR has blocked us from
+  nodes: Record<string, AttackGraphNode>;   // keyed by IP (hosts -- unchanged)
+  edges: GraphEdge[];                       // v4.0: typed edges
+  pivot_points: string[];
+  soar_blocked_ips: string[];
   timeline: Array<{
     timestamp: string;
     agent: string;
     action: string;
     result: string;
   }>;
+
+  // v4.0: Rich property graph collections
+  ports: Record<string, PortNode>;
+  services: Record<string, ServiceNode>;
+  vulnerabilities: Record<string, VulnerabilityNode>;
+  cves: Record<string, CVENode>;
+  mitre: Record<string, MitreAttackNode>;
+  findings: Record<string, FindingNode>;
+  domain_info?: DomainInfoNode;
+  user_accounts: Record<string, UserAccountNode>;
+  shares: Record<string, ShareNode>;
+  schema_version: number;                   // 1 = legacy, 2 = rich graph
 }
 
 export interface AgentDefinition {

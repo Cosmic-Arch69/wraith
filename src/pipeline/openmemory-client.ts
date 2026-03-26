@@ -194,6 +194,34 @@ export class OpenMemoryClient {
     await this.store(content, tags, facts);
   }
 
+  // Store parameter effectiveness (Layer 4: cross-run learning)
+  async storeParameterConfig(
+    tool: string,
+    params: Record<string, unknown>,
+    targetContext: { os?: string; services?: string[]; network?: string },
+    outcome: { success: boolean; findingsCount: number; soarDetected: boolean },
+    domain: string,
+  ): Promise<void> {
+    const paramStr = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(', ');
+    const content = [
+      `[PARAMS] ${tool}: ${paramStr}`,
+      `Target: ${targetContext.os ?? 'unknown'} | ${targetContext.network ?? 'unknown'}`,
+      `Outcome: ${outcome.success ? 'SUCCESS' : 'FAILED'} | findings=${outcome.findingsCount} | soar=${outcome.soarDetected}`,
+    ].join('\n');
+
+    const tags = ['wraith', 'parameter-config', domain, tool, outcome.success ? 'success' : 'failed'];
+    const facts: FactTriple[] = [
+      { subject: tool, predicate: outcome.success ? 'effective_with' : 'ineffective_with', object: paramStr },
+    ];
+
+    await this.store(content, tags, facts);
+  }
+
+  // Query parameter configs that worked for similar targets
+  async queryParameterEffectiveness(tool: string, targetType: string): Promise<string> {
+    return this.query(`wraith parameter-config ${tool} ${targetType} success effective`, 5);
+  }
+
   // Store run summary at completion
   async storeRunSummary(
     runId: string,

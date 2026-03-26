@@ -412,6 +412,14 @@ export interface OntologyAttribute {
   description: string;
 }
 
+// v4.0: Parameter guidance from planner to agent
+export interface ParameterGuidance {
+  [toolName: string]: {
+    [paramName: string]: string | number | boolean;
+    rationale: string;
+  };
+}
+
 // Agent profiles -- planner generates these
 export interface AgentProfile {
   id: AgentId;
@@ -427,6 +435,7 @@ export interface AgentProfile {
   stealth_level: 'loud' | 'moderate' | 'quiet';
   depends_on: AgentId[];
   context_vars: Record<string, string>;
+  parameter_guidance?: ParameterGuidance;  // v4.0: planner-injected tool param overrides
 }
 
 // Action plan -- planner output

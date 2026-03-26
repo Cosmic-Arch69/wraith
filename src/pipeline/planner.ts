@@ -160,6 +160,9 @@ export class AttackPlanner {
     // v3.5.0 BUG-52: Format ontology for planner context
     const ontologyContext = this.formatOntologyForPlanner(this.ontology);
 
+    // v4.0: Compute parameter intelligence for planner
+    const paramIntel = this.computeParameterIntelligence(history, config);
+
     try {
       const prompt = await loadPrompt('planner', {
         round: String(round),
@@ -174,6 +177,7 @@ export class AttackPlanner {
         credential_state: credentialState,
         openmemory_context: omContext,
         ontology_context: ontologyContext,
+        parameter_intelligence: paramIntel,
       });
 
       // v3.1.0 E4: Retry JSON parse before fallback (BUG-13 fix)
@@ -642,6 +646,86 @@ export class AttackPlanner {
     const end = jsonStr.lastIndexOf('}');
     if (start === -1 || end === -1) throw new Error('No JSON object found in planner output');
     return JSON.parse(jsonStr.substring(start, end + 1));
+  }
+
+  // v4.0: Compute parameter intelligence for planner reasoning
+  private computeParameterIntelligence(history: RoundResult[], config: WraithV3Config): string {
+    if (history.length === 0) return '';
+
+    const lines: string[] = ['## Parameter Intelligence'];
+    const stealthMode = config.planning?.stealth_mode ?? false;
+
+    // SOAR detection rate
+    let totalAttacks = 0;
+    let soarBlocked = 0;
+    let totalSuccess = 0;
+    let totalFailed = 0;
+    let totalTimeout = 0;
+    const blockedTechniques = new Map<string, number>();
+    const succeededTechniques = new Map<string, number>();
+
+    for (const round of history) {
+      for (const agent of round.agent_results) {
+        totalAttacks++;
+        if (agent.success) {
+          totalSuccess++;
+          const tech = agent.agent_id.split('-')[0];
+          succeededTechniques.set(tech, (succeededTechniques.get(tech) ?? 0) + 1);
+        } else {
+          totalFailed++;
+          if (agent.result_summary.toLowerCase().includes('soar') ||
+              agent.result_summary.toLowerCase().includes('blocked') ||
+              agent.result_summary.toLowerCase().includes('firewall')) {
+            soarBlocked++;
+            const tech = agent.agent_id.split('-')[0];
+            blockedTechniques.set(tech, (blockedTechniques.get(tech) ?? 0) + 1);
+          }
+          if (agent.partial_timeout || agent.result_summary.startsWith('TIMEOUT')) {
+            totalTimeout++;
+          }
+        }
+      }
+    }
+
+    const soarRate = totalAttacks > 0 ? Math.round((soarBlocked / totalAttacks) * 100) : 0;
+    const successRate = totalAttacks > 0 ? Math.round((totalSuccess / totalAttacks) * 100) : 0;
+    const timeoutRate = totalAttacks > 0 ? Math.round((totalTimeout / totalAttacks) * 100) : 0;
+
+    lines.push(`- SOAR detection rate: ${soarRate}% (${soarBlocked}/${totalAttacks} blocked)`);
+    lines.push(`- Success rate: ${successRate}% | Timeout rate: ${timeoutRate}%`);
+
+    if (soarRate > 20) {
+      lines.push(`- WARNING: High SOAR detection. Reduce scan aggressiveness. Use T2 timing, targeted ports, avoid broad sweeps.`);
+    }
+    if (timeoutRate > 30) {
+      lines.push(`- WARNING: High timeout rate. Agents may be running too long. Consider shorter turn budgets or more targeted scans.`);
+    }
+
+    // Blocked vs succeeded techniques
+    if (blockedTechniques.size > 0) {
+      lines.push('', '### Blocked Techniques (avoid or modify params)');
+      for (const [tech, count] of [...blockedTechniques].sort((a, b) => b[1] - a[1])) {
+        lines.push(`- ${tech}: blocked ${count} times`);
+      }
+    }
+    if (succeededTechniques.size > 0) {
+      lines.push('', '### Successful Techniques (prefer these)');
+      for (const [tech, count] of [...succeededTechniques].sort((a, b) => b[1] - a[1])) {
+        lines.push(`- ${tech}: succeeded ${count} times`);
+      }
+    }
+
+    // Parameter guidance rules based on engagement state
+    lines.push('', '### Parameter Guidance Rules');
+    if (stealthMode) {
+      lines.push('- STEALTH MODE: All agents must use quiet parameters (T1-T2 timing, targeted ports, no broad sweeps)');
+    }
+    lines.push('- For EACH agent you spawn, include a "parameter_guidance" field in context_vars');
+    lines.push('- Format: "param_<tool>_<param>=<value>" (e.g., "param_network_scan_timing=T2")');
+    lines.push('- Include "param_rationale=<why>" explaining your parameter choices');
+    lines.push('- If a technique was blocked, either skip it or change parameters (quieter timing, different ports, different method)');
+
+    return lines.join('\n');
   }
 
   // v3.5.0 BUG-50: Compute failure streaks for planner context

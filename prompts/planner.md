@@ -38,6 +38,20 @@ Use the ontology to reason about entity relationships:
 
 **IMPORTANT:** Cross-run intelligence is ADVISORY, not authoritative. If the current attack graph contradicts a cross-run claim (e.g., graph shows access_level: none but cross-run claims user access), TRUST THE GRAPH. The cross-run intel may be from a different engagement mode or stale.
 
+## Parameter Intelligence
+
+{{parameter_intelligence}}
+
+When spawning agents, include parameter guidance in context_vars using the format:
+`"param_<tool>_<param>": "<value>"` and `"param_rationale": "<why you chose these params>"`
+
+Examples:
+- `"param_network_scan_timing": "T2"` -- downgrade timing if SOAR is catching scans
+- `"param_brute_force_tasks": "4"` -- reduce threads if account lockout was detected
+- `"param_smb_spray_jitter": "10"` -- add jitter if spray was blocked
+
+The agent will use these as override defaults instead of hardcoded values.
+
 ## Round History
 
 {{round_history}}

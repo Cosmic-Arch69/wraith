@@ -39,6 +39,13 @@ interface FrontendGraphData {
   updatedAt: string;
 }
 
+// v4.0: Truncate edge labels to prevent graph clutter
+// Full text available via edge properties for tooltip/hover
+function truncateEdgeLabel(label: string): string {
+  if (!label || label.length <= 30) return label;
+  return label.substring(0, 27) + '...';
+}
+
 export function normalizeGraphData(raw: unknown): FrontendGraphData | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -147,7 +154,7 @@ export function normalizeGraphData(raw: unknown): FrontendGraphData | null {
     source: str(e.source) || str(e.from) || '',
     target: str(e.target) || str(e.to) || '',
     type: str(e.type) || 'network',
-    label: str(e.label) || str(e.via) || '',
+    label: truncateEdgeLabel(str(e.label) || str(e.via) || ''),
   }));
 
   return {

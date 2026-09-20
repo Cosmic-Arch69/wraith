@@ -4,7 +4,7 @@
 
 Wraith maps Cobalt Strike's architecture to Claude AI agents. Instead of a human operator, Claude agents autonomously perform reconnaissance, exploit web vulnerabilities, attack Active Directory, move laterally, escalate privileges, and generate a pentest report -- all while the SOAR pipeline detects and responds in real time.
 
-> Part of the YASHnet homelab SOAR project. Attack happens. System detects. System responds. No human in the loop.
+> Part of the YASHnet Enterprise Security Lab SOAR project. Attack happens. System detects. System responds. No human in the loop.
 
 ---
 
@@ -48,7 +48,7 @@ Phase 6:                          report
 
 ## Target Environment
 
-Built against a Proxmox homelab running YASHnet.local:
+Built against a self-owned Proxmox Enterprise Security Lab running YASHnet.local:
 
 | Target | IP | Services |
 |--------|----|---------|
@@ -121,3 +121,22 @@ Temporal UI: `http://localhost:8233`
 ---
 
 *Built by Yash (Jaswanth Reddy Gorantla) -- cybersecurity grad student, May 2026.*
+
+---
+
+## Scope and authorization
+
+Every target referenced in this repository is a lab the author owns and operates: a self-hosted
+Proxmox cluster running synthetic Active Directory (`YASHnet.local`, fake users and fake data)
+plus deliberately vulnerable web apps. No client systems, no third-party infrastructure, and no
+production networks are involved. The lab's own SIEM/SOAR stack watches the same environment and
+logs every action, which is the point -- the offensive side generates realistic activity, and the
+defensive side has to catch it.
+
+## Status
+
+Mid-flight, published as a work in progress. The TypeScript line here is the reference
+implementation; the active Python port lives at
+[Cosmic-Arch69/wraith-py](https://github.com/Cosmic-Arch69/wraith-py). Engagement modes beyond
+internal are experimental (see the mistakes log in `CLAUDE.md`), and reported success rates from
+internal-mode runs are not external-attack success rates.

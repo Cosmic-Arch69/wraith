@@ -25,7 +25,7 @@ engagement:
   authorization:
     tester_name: "Jaswanth Reddy Gorantla"
     tester_role: "graduate cybersecurity student"
-    infrastructure: "Proxmox homelab on Dell PowerEdge (10.0.0.31)"
+    infrastructure: "Proxmox Enterprise Security Lab on Dell PowerEdge (10.0.0.31)"
     environment: "Isolated VLANs -- no internet-facing production systems"
     purpose: "Security education, SOAR validation, detection engineering coursework"
     monitoring: "Wazuh SIEM actively monitoring all activity for defensive analysis"

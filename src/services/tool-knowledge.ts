@@ -83,7 +83,7 @@ const TOOL_KB: Record<string, ToolKnowledge> = {
       { level: 1, params: { scan_type: 'syn', timing: 'T1', ports: 'top100', scripts: 'default' }, risk: 'Very low -- hours per host' },
       { level: 2, params: { scan_type: 'syn', timing: 'T2', ports: 'top1000', scripts: 'default' }, risk: 'Low -- polite scanning' },
       { level: 3, params: { scan_type: 'tcp_connect', timing: 'T3', ports: 'top1000', scripts: 'default' }, risk: 'Medium -- balanced' },
-      { level: 4, params: { scan_type: 'tcp_connect', timing: 'T4', ports: 'top1000', scripts: 'default' }, risk: 'Standard homelab' },
+      { level: 4, params: { scan_type: 'tcp_connect', timing: 'T4', ports: 'top1000', scripts: 'default' }, risk: 'Standard lab' },
       { level: 5, params: { scan_type: 'tcp_connect', timing: 'T4', ports: 'all', scripts: 'vuln' }, risk: 'High -- broad + vuln scripts' },
       { level: 6, params: { scan_type: 'tcp_connect', timing: 'T5', ports: 'all', scripts: 'vuln,exploit' }, risk: 'Maximum noise' },
     ],

@@ -51,7 +51,7 @@ export function getDefaultConfig(): WizardState {
     testerName: 'Jaswanth Reddy Gorantla',
     testerRole: 'Security Researcher',
     organization: 'Self',
-    infrastructure: 'self-owned homelab',
+    infrastructure: 'self-owned Enterprise Security Lab',
     environment: 'isolated lab with synthetic Active Directory (fake users, fake data)',
     purpose: 'Autonomous penetration testing research and SIEM/SOAR validation',
     monitoring: 'Wazuh SIEM + n8n SOAR + Grafana monitoring active',
